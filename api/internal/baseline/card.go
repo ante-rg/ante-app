@@ -1,14 +1,12 @@
 package baseline
 
 import (
-	"fmt"
-
 	"github.com/ante-rg/ante-app/api/internal/fakeartifacts"
 )
 
 const datasetVersion = "ANTE financial CSV v4 (2026-11-23)"
 
-func Card(version string, ds fakeartifacts.Dataset, skipped int) fakeartifacts.Card {
+func Card(version string, ds fakeartifacts.Dataset) fakeartifacts.Card {
 	return fakeartifacts.Card{
 		ModelVersion:    version,
 		Synthetic:       false,
@@ -23,13 +21,13 @@ func Card(version string, ds fakeartifacts.Dataset, skipped int) fakeartifacts.C
 			"and are provisional until the team freezes them.",
 		IntendedUse: "Running and demonstrating the app on the team's current export until ante-research publishes a model.",
 		DataProtection: "Operator account and brand IDs are replaced by pseudonyms and brand codes. Time is only relative to " +
-			"each account's first event. No rows from the export are kept in the repository.",
+			"each account's first event. Amounts use the data preparation team's fixed snapshot. No rows from the export are kept in the repository.",
 		EthicalRisks: "Deposits alone miss other signs of harm and can flag high-spending players who are not at risk. " +
 			"The score must not be read as a diagnosis.",
 		Limits: []string{
-			"Amounts are converted to EUR at ECB monthly average rates.",
-			fmt.Sprintf("%d accounts in RUB, KZT or UAH skipped (no ECB rate).", skipped),
-			"Sessions are split after 60 minutes without events.",
+			"Amounts are converted to EUR with one fixed rate per currency (snapshot eur-nbk-2026-11-26-v1, National Bank of Kazakhstan, 26 November 2026), the same snapshot as the data preparation pipeline.",
+			"Sessions follow the data preparation rule activity-v1: eligible rounds and non-zero deposits or withdrawals, split after more than 60 minutes or at a gap in the provider's event order.",
+			"Net result counts complete rounds only; free-round and unmatched game wins are not included.",
 			"Night uses the UTC hour; the player's timezone is unknown.",
 			"balance_after mixes wallets and is not fully reconciled.",
 			"Days are 24-hour periods from the account's first event; a session that crosses into the next day is counted on the day it starts.",

@@ -18,7 +18,7 @@ const (
 	maxDay      = 36500
 	nightEnd    = 5
 	sessionGap  = 60 * time.Minute
-	requiredCol = "event_order timestamp event_type bet_amount win_amount amount balance_after"
+	requiredCol = "player_id event_id event_order timestamp event_type game_id bet_amount win_amount amount balance_after funding_source"
 )
 
 type Error struct {
@@ -48,18 +48,18 @@ type acct struct {
 	balances map[int32]balance
 }
 
-func Build(in string) ([]fakeartifacts.Player, []fakeartifacts.Session, []fakeartifacts.Activity, int, error) {
+func Build(in string) ([]fakeartifacts.Player, []fakeartifacts.Session, []fakeartifacts.Activity, error) {
 	return build(in, 5)
 }
 
-func build(in string, brands int) ([]fakeartifacts.Player, []fakeartifacts.Session, []fakeartifacts.Activity, int, error) {
+func build(in string, brands int) ([]fakeartifacts.Player, []fakeartifacts.Session, []fakeartifacts.Activity, error) {
 	r, err := loadRates()
 	if err != nil {
-		return nil, nil, nil, 0, err
+		return nil, nil, nil, err
 	}
-	accts, skipped, err := listAccounts(in, r, brands)
+	accts, err := listAccounts(in, r, brands)
 	if err != nil {
-		return nil, nil, nil, 0, err
+		return nil, nil, nil, err
 	}
 	var players []fakeartifacts.Player
 	var sessions []fakeartifacts.Session
@@ -67,11 +67,11 @@ func build(in string, brands int) ([]fakeartifacts.Player, []fakeartifacts.Sessi
 	for _, a := range accts {
 		p, ss, ac, err := readAccount(a, r)
 		if err != nil {
-			return nil, nil, nil, 0, err
+			return nil, nil, nil, err
 		}
 		players, sessions, byID[a.ID] = append(players, p), append(sessions, ss...), ac
 	}
-	return players, sessions, activity(byID, sessions), skipped, nil
+	return players, sessions, activity(byID, sessions), nil
 }
 
 type event struct {
@@ -80,6 +80,11 @@ type event struct {
 	ts       time.Time
 	eur      float64
 	typ      string
+	game     string
+	fund     string
+	hasIDs   bool
+	hasBet   bool
+	hasWin   bool
 	bet, win float64
 	amt, bal float64
 }
@@ -109,6 +114,10 @@ func readAccount(a account, r rates) (p fakeartifacts.Player, ss []fakeartifacts
 			return p, nil, nil, bad(0, name, "missing column")
 		}
 	}
+	rate, ok := r.rate(a.Currency)
+	if !ok {
+		return p, nil, nil, bad(0, "currency", "no EUR rate")
+	}
 	var evs []event
 	for line := 1; ; line++ {
 		rec, rerr := cr.Read()
@@ -118,7 +127,7 @@ func readAccount(a account, r rates) (p fakeartifacts.Player, ss []fakeartifacts
 		if rerr != nil {
 			return p, nil, nil, bad(line, "", "malformed csv")
 		}
-		e, err := parseEvent(rec, col, line, a.Currency, r, bad)
+		e, err := parseEvent(rec, col, line, rate, bad)
 		if err != nil {
 			return p, nil, nil, err
 		}
@@ -139,8 +148,9 @@ func readAccount(a account, r rates) (p fakeartifacts.Player, ss []fakeartifacts
 	ac = &acct{balances: map[int32]balance{}}
 	p = fakeartifacts.Player{ID: a.ID, Operator: a.Operator}
 	var cur *fakeartifacts.Session
-	var minTs, maxTs time.Time
+	var minTs, maxTs, prevTs time.Time
 	var dep, net float64
+	gap := false
 	closeSession := func() {
 		if cur == nil {
 			return
@@ -160,31 +170,31 @@ func readAccount(a account, r rates) (p fakeartifacts.Player, ss []fakeartifacts
 		if b, ok := ac.balances[day]; !ok || e.order > b.order {
 			ac.balances[day] = balance{e.order, cents(e.bal * e.eur)}
 		}
-		if i == 0 || e.ts.Sub(evs[i-1].ts) > sessionGap {
+		if i > 0 && e.order != evs[i-1].order+1 {
+			gap = true
+		}
+		if !e.qualifies() {
+			continue
+		}
+		if cur == nil || gap || e.ts.Sub(prevTs) > sessionGap {
 			closeSession()
 			cur = &fakeartifacts.Session{PlayerID: a.ID, No: int32(len(ss) + 1), StartDay: day,
 				IsNight: e.ts.UTC().Hour() <= nightEnd}
 			minTs, maxTs, dep, net = e.ts, e.ts, 0, 0
 		}
+		gap, prevTs = false, e.ts
 		if e.ts.Before(minTs) {
 			minTs = e.ts
 		}
 		if e.ts.After(maxTs) {
 			maxTs = e.ts
 		}
-		switch e.typ {
-		case "ROUND":
+		if e.typ == "ROUND" {
 			net += (e.win - e.bet) * e.eur
-		case "GameAction:bet":
-			net -= e.bet * e.eur
-		case "GameAction:win", "FreeRound":
-			net += e.win * e.eur
-		case "DepositWithdraw":
-			if e.amt > 0 {
-				cur.DepositsN++
-				p.DepositCount++
-				dep += e.amt * e.eur
-			}
+		} else if e.amt > 0 {
+			cur.DepositsN++
+			p.DepositCount++
+			dep += e.amt * e.eur
 		}
 	}
 	closeSession()
@@ -192,7 +202,19 @@ func readAccount(a account, r rates) (p fakeartifacts.Player, ss []fakeartifacts
 	return p, ss, ac, nil
 }
 
-func parseEvent(rec []string, col map[string]int, line int, cur string, r rates,
+var validFunding = map[string]bool{"REAL": true, "BONUS": true, "MIXED": true}
+
+func (e event) qualifies() bool {
+	switch e.typ {
+	case "ROUND":
+		return e.hasIDs && e.hasBet && e.hasWin && e.game != "" && validFunding[e.fund]
+	case "DepositWithdraw":
+		return e.amt != 0
+	}
+	return false
+}
+
+func parseEvent(rec []string, col map[string]int, line int, rate float64,
 	bad func(int, string, string) error,
 ) (e event, err error) {
 	get := func(name string) string {
@@ -218,7 +240,8 @@ func parseEvent(rec []string, col map[string]int, line int, cur string, r rates,
 		}
 		return x, nil
 	}
-	e = event{line: line, typ: get("event_type")}
+	e = event{line: line, typ: get("event_type"), game: get("game_id"), fund: get("funding_source"), eur: rate,
+		hasIDs: get("player_id") != "" && get("event_id") != "", hasBet: get("bet_amount") != "", hasWin: get("win_amount") != ""}
 	if e.order, err = strconv.ParseInt(get("event_order"), 10, 64); err != nil {
 		return e, bad(line, "event_order", "must be an integer")
 	}
@@ -237,12 +260,6 @@ func parseEvent(rec []string, col map[string]int, line int, cur string, r rates,
 	if e.bal, err = num("balance_after", true, false); err != nil {
 		return e, err
 	}
-	month := e.ts.UTC().Format("2006-01")
-	rate, ok := r.rate(cur, month)
-	if !ok {
-		return e, bad(line, "timestamp", "no EUR rate for "+cur+" "+month)
-	}
-	e.eur = 1 / rate
 	return e, nil
 }
 

@@ -13,18 +13,26 @@ import (
 	"github.com/ante-rg/ante-app/api/internal/fakeartifacts"
 )
 
-type csvRow struct{ Order, TS, Type, Bet, Win, Amt, Bal string }
+type csvRow struct{ Order, TS, Type, Bet, Win, Amt, Bal, Game, Fund, Event string }
 
 func r(order int, ts, typ, bet, win, amt, bal string) csvRow {
-	return csvRow{fmt.Sprint(order), ts, typ, bet, win, amt, bal}
+	return csvRow{fmt.Sprint(order), ts, typ, bet, win, amt, bal, "g", "REAL", "e"}
 }
+
+func noGame(x csvRow) csvRow { x.Game = ""; return x }
+
+func noEvent(x csvRow) csvRow { x.Event = ""; return x }
+
+func withFund(x csvRow, f string) csvRow { x.Fund = f; return x }
+
+func noFund(x csvRow) csvRow { x.Fund = ""; return x }
 
 func writeAccount(t *testing.T, path string, rows []csvRow) {
 	t.Helper()
 	var b strings.Builder
 	b.WriteString(accountHeader)
 	for _, x := range rows {
-		fmt.Fprintf(&b, "9911223344,e,%s,%s,%s,g,%s,%s,%s,%s,f\n", x.Order, x.TS, x.Type, x.Bet, x.Win, x.Amt, x.Bal)
+		fmt.Fprintf(&b, "9911223344,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n", x.Event, x.Order, x.TS, x.Type, x.Game, x.Bet, x.Win, x.Amt, x.Bal, x.Fund)
 	}
 	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)
@@ -50,7 +58,7 @@ func fixture(t *testing.T, currency string, rows []csvRow) string {
 
 func built(t *testing.T, currency string, rows []csvRow) (fakeartifacts.Player, []fakeartifacts.Session, []fakeartifacts.Activity) {
 	t.Helper()
-	ps, ss, act, _, err := build(fixture(t, currency, rows), 2)
+	ps, ss, act, err := build(fixture(t, currency, rows), 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,52 +110,154 @@ func TestBuild_Sessions(t *testing.T) {
 }
 
 func TestBuild_MoneyAndCurrency(t *testing.T) {
-	rt, err := loadRates()
-	if err != nil {
-		t.Fatal(err)
-	}
-	nov, _ := rt.rate("PLN", "2021-11")
-	dec, _ := rt.rate("PLN", "2021-12")
-	f := func(x float64) string { return fmt.Sprintf("%.10f", x) }
 	_, ss, _ := built(t, "PLN", []csvRow{
-		r(1, "2021-11-10T10:00:00Z", "DepositWithdraw", "", "", "464.62", "1"),
-		r(2, "2021-11-30T23:30:00Z", "ROUND", f(nov*2), "0", "", "1"),
-		r(3, "2021-12-01T00:10:00Z", "ROUND", "0", f(dec*3), "", "1"),
-		r(4, "2021-12-10T10:00:00Z", "DepositWithdraw", "", "", f(dec*50), "1"),
-		r(5, "2021-12-15T10:00:00Z", "FreeRound", "", f(dec*5), "", "1"),
-		r(6, "2021-12-15T10:01:00Z", "GameAction:fbwin", "", "100", "", "1"),
-		r(7, "2021-12-15T10:02:00Z", "BetRefund", "100", "", "100", "1"),
-		r(8, "2021-12-15T10:03:00Z", "WithdrawalReserved", "", "", "100", "1"),
-		r(9, "2021-12-15T10:04:00Z", "WithdrawalCancelled", "", "", "100", "1"),
+		r(1, "2021-11-10T10:00:00Z", "DepositWithdraw", "", "", "100.00", "1"),
+		r(2, "2021-11-10T11:30:00Z", "ROUND", "10", "0", "", "1"),
+		r(3, "2021-11-10T11:31:00Z", "FreeRound", "", "5", "", "1"),
+		r(4, "2021-11-10T11:32:00Z", "GameAction:fbwin", "", "100", "", "1"),
+		r(5, "2021-11-10T11:33:00Z", "BetRefund", "100", "", "100", "1"),
+		r(6, "2021-11-10T11:34:00Z", "WithdrawalReserved", "", "", "100", "1"),
+		r(7, "2021-11-10T11:35:00Z", "WithdrawalCancelled", "", "", "100", "1"),
 	})
-	if len(ss) != 4 {
+	if len(ss) != 2 {
 		t.Fatalf("got %d sessions: %+v", len(ss), ss)
 	}
-	if ss[0].DepositsEUR != 100 || ss[0].DepositsN != 1 {
-		t.Errorf("nov deposit: %+v", ss[0])
+	if ss[0].DepositsEUR != 22.31 || ss[0].DepositsN != 1 {
+		t.Errorf("PLN deposit: %+v", ss[0])
 	}
-	if ss[1].NetResultEUR != 1 || ss[1].DepositsN != 0 {
-		t.Errorf("month boundary: %+v", ss[1])
-	}
-	if ss[2].DepositsEUR != 50 {
-		t.Errorf("dec deposit: %+v", ss[2])
-	}
-	if ss[3].NetResultEUR != 5 || ss[3].DepositsN != 0 || ss[3].DepositsEUR != 0 {
-		t.Errorf("free round: %+v", ss[3])
+	if ss[1].NetResultEUR != -2.23 || ss[1].DepositsN != 0 || ss[1].DepositsEUR != 0 || ss[1].DurationS != 0 {
+		t.Errorf("round: %+v", ss[1])
 	}
 }
 
 func TestBuild_ConvertedBalanceIsRounded(t *testing.T) {
-	rt, err := loadRates()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if nov, _ := rt.rate("PLN", "2021-11"); nov != 4.646209 {
-		t.Fatalf("rate fixture moved: %v", nov)
-	}
 	_, _, act := built(t, "PLN", []csvRow{r(1, "2021-11-10T10:00:00Z", "ROUND", "1", "0", "", "100.00")})
-	if len(act) != 1 || act[0].EndBalanceEUR != 21.52 {
-		t.Errorf("activity: %+v, want EndBalanceEUR 21.52", act)
+	if len(act) != 1 || act[0].EndBalanceEUR != 22.31 {
+		t.Errorf("activity: %+v, want EndBalanceEUR 22.31", act)
+	}
+}
+
+func TestBuild_SessionSplitAtSixtyMinutes(t *testing.T) {
+	_, ss, _ := built(t, "EUR", []csvRow{
+		r(1, "2021-11-01T10:00:00Z", "ROUND", "1", "0", "", "9"),
+		r(2, "2021-11-01T11:00:00Z", "ROUND", "1", "0", "", "9"),
+		r(3, "2021-11-01T12:01:00Z", "ROUND", "1", "0", "", "9"),
+	})
+	if len(ss) != 2 || ss[0].DurationS != 3600 || ss[1].DurationS != 0 {
+		t.Errorf("sessions: %+v", ss)
+	}
+}
+
+func TestBuild_NonQualifyingRowsDoNotBridge(t *testing.T) {
+	_, ss, _ := built(t, "EUR", []csvRow{
+		r(1, "2021-11-01T10:00:00Z", "ROUND", "1", "0", "", "9"),
+		r(2, "2021-11-01T10:45:00Z", "selfexclusevOn", "", "", "", "9"),
+		r(3, "2021-11-01T11:30:00Z", "ROUND", "1", "0", "", "9"),
+	})
+	if len(ss) != 2 {
+		t.Errorf("status row bridged the sessions: %+v", ss)
+	}
+}
+
+func TestBuild_FreeRoundNeverOpensSession(t *testing.T) {
+	_, ss, _ := built(t, "EUR", []csvRow{
+		r(1, "2021-11-01T10:00:00Z", "FreeRound", "", "7", "", "9"),
+		r(2, "2021-11-01T10:10:00Z", "ROUND", "1", "0", "", "9"),
+		r(3, "2021-11-01T10:20:00Z", "FreeRound", "", "7", "", "9"),
+	})
+	if len(ss) != 1 || ss[0].NetResultEUR != -1 || ss[0].DurationS != 0 {
+		t.Errorf("sessions: %+v", ss)
+	}
+}
+
+func TestBuild_RoundNeedsGameAndFunding(t *testing.T) {
+	p, ss, _ := built(t, "EUR", []csvRow{
+		noGame(r(1, "2021-11-01T10:00:00Z", "ROUND", "1", "0", "", "9")),
+		noFund(r(2, "2021-11-01T10:01:00Z", "ROUND", "1", "0", "", "9")),
+	})
+	if len(ss) != 0 || p.SessionCount != 0 || p.LastDay != 0 {
+		t.Errorf("player %+v sessions %+v", p, ss)
+	}
+	_, ss, _ = built(t, "EUR", []csvRow{
+		r(1, "2021-11-01T10:00:00Z", "ROUND", "1", "0", "", "9"),
+		noGame(r(2, "2021-11-01T10:01:00Z", "ROUND", "5", "0", "", "9")),
+	})
+	if len(ss) != 1 || ss[0].NetResultEUR != -1 || ss[0].DurationS != 0 {
+		t.Errorf("sessions: %+v", ss)
+	}
+}
+
+func TestBuild_RoundMustBeComplete(t *testing.T) {
+	cases := map[string]csvRow{
+		"empty bet":  r(1, "2021-11-01T10:00:00Z", "ROUND", "", "0", "", "9"),
+		"empty win":  r(1, "2021-11-01T10:00:00Z", "ROUND", "1", "", "", "9"),
+		"no event":   noEvent(r(1, "2021-11-01T10:00:00Z", "ROUND", "1", "0", "", "9")),
+		"bad source": withFund(r(1, "2021-11-01T10:00:00Z", "ROUND", "1", "0", "", "9"), "OTHER"),
+	}
+	for name, row := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, ss, _ := built(t, "EUR", []csvRow{row})
+			if len(ss) != 0 {
+				t.Errorf("sessions: %+v", ss)
+			}
+		})
+	}
+	_, ss, _ := built(t, "EUR", []csvRow{withFund(r(1, "2021-11-01T10:00:00Z", "ROUND", "0", "0", "", "9"), "MIXED")})
+	if len(ss) != 1 {
+		t.Errorf("zero round with MIXED must qualify: %+v", ss)
+	}
+}
+
+func TestBuild_SourceOrderGapSplits(t *testing.T) {
+	_, ss, _ := built(t, "EUR", []csvRow{
+		r(1, "2021-11-01T10:00:00Z", "ROUND", "1", "0", "", "9"),
+		r(2, "2021-11-01T10:01:00Z", "ROUND", "1", "0", "", "9"),
+		r(5, "2021-11-01T10:02:00Z", "ROUND", "1", "0", "", "9"),
+		r(6, "2021-11-01T10:03:00Z", "ROUND", "1", "0", "", "9"),
+	})
+	if len(ss) != 2 || ss[0].DurationS != 60 || ss[1].DurationS != 60 {
+		t.Errorf("sessions: %+v", ss)
+	}
+}
+
+func TestBuild_GapOnNonQualifyingRowSplits(t *testing.T) {
+	_, ss, _ := built(t, "EUR", []csvRow{
+		r(1, "2021-11-01T10:00:00Z", "ROUND", "1", "0", "", "9"),
+		r(2, "2021-11-01T10:01:00Z", "selfexclusevOn", "", "", "", "9"),
+		r(4, "2021-11-01T10:02:00Z", "selfexclusevOn", "", "", "", "9"),
+		r(5, "2021-11-01T10:03:00Z", "ROUND", "1", "0", "", "9"),
+	})
+	if len(ss) != 2 {
+		t.Errorf("sessions: %+v", ss)
+	}
+}
+
+func TestBuild_FirstOrderIsNotAGap(t *testing.T) {
+	_, ss, _ := built(t, "EUR", []csvRow{
+		r(7, "2021-11-01T10:00:00Z", "ROUND", "1", "0", "", "9"),
+		r(8, "2021-11-01T10:01:00Z", "ROUND", "1", "0", "", "9"),
+	})
+	if len(ss) != 1 {
+		t.Errorf("sessions: %+v", ss)
+	}
+}
+
+func TestBuild_FinancialOnlySession(t *testing.T) {
+	p, ss, _ := built(t, "EUR", []csvRow{r(1, "2021-11-01T10:00:00Z", "DepositWithdraw", "", "", "25", "9")})
+	if len(ss) != 1 || ss[0].DepositsN != 1 || ss[0].DepositsEUR != 25 || p.DepositCount != 1 {
+		t.Errorf("player %+v sessions %+v", p, ss)
+	}
+}
+
+func TestBuild_ZeroAmountAndWithdrawal(t *testing.T) {
+	p, ss, _ := built(t, "EUR", []csvRow{
+		r(1, "2021-11-01T10:00:00Z", "DepositWithdraw", "", "", "0", "9"),
+		r(2, "2021-11-01T12:00:00Z", "DepositWithdraw", "", "", "-30", "9"),
+		r(3, "2021-11-01T12:20:00Z", "ROUND", "1", "0", "", "9"),
+	})
+	if len(ss) != 1 || ss[0].DepositsN != 0 || ss[0].DepositsEUR != 0 || ss[0].NetResultEUR != -1 ||
+		ss[0].DurationS != 20*60 || p.DepositCount != 0 {
+		t.Errorf("player %+v sessions %+v", p, ss)
 	}
 }
 
@@ -168,7 +278,7 @@ func TestBuild_DaysAndBalance(t *testing.T) {
 			t.Errorf("negative day: %+v", s)
 		}
 	}
-	if ss[0].StartDay != 0 || ss[0].DurationS != 7200 || ss[0].NetResultEUR != -1 {
+	if ss[0].StartDay != 0 || ss[0].DurationS != 0 || ss[0].NetResultEUR != -1 {
 		t.Errorf("out of order: %+v", ss[0])
 	}
 	if ss[2].StartDay != 1 || ss[2].DurationS != 30*60 {
@@ -191,7 +301,7 @@ func TestBuild_DaysAndBalance(t *testing.T) {
 
 func TestBuild_PlayersCarryNoRealIDs(t *testing.T) {
 	root := fixture(t, "EUR", []csvRow{r(1, "2021-11-01T10:00:00Z", "ROUND", "1", "0", "", "5")})
-	ps, ss, act, _, err := build(root, 2)
+	ps, ss, act, err := build(root, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,13 +337,14 @@ func TestBuild_Errors(t *testing.T) {
 		raw       string
 		rule      string
 	}{
-		{"missing column", "EUR", nil, "player_id,event_order,timestamp,event_type,bet_amount,win_amount,amount\n", "missing column"},
+		{"missing game_id", "EUR", nil, "player_id,event_id,event_order,timestamp,event_type,bet_amount,win_amount,amount,balance_after,funding_source\n", "game_id: missing column"},
+		{"missing funding_source", "EUR", nil, "player_id,event_id,event_order,timestamp,event_type,game_id,bet_amount,win_amount,amount,balance_after\n", "funding_source: missing column"},
+		{"missing event_id", "EUR", nil, "player_id,event_order,timestamp,event_type,game_id,bet_amount,win_amount,amount,balance_after,funding_source\n", "event_id: missing column"},
 		{"order not increasing", "EUR", []csvRow{ok, r(1, "2021-11-01T11:00:00Z", "ROUND", "1", "0", "", "5")}, "", "must increase"},
 		{"bad timestamp", "EUR", []csvRow{r(1, "2024-13-01", "ROUND", "1", "0", "", "5")}, "", "RFC 3339"},
 		{"negative bet", "EUR", []csvRow{r(1, "2021-11-01T10:00:00Z", "ROUND", "-1", "0", "", "5")}, "", "must not be negative"},
 		{"empty balance", "EUR", []csvRow{r(1, "2021-11-01T10:00:00Z", "ROUND", "1", "0", "", "")}, "", "must not be empty"},
 		{"no events", "EUR", nil, "", "no events"},
-		{"no rate", "PLN", []csvRow{r(1, "2020-01-15T10:00:00Z", "ROUND", "1", "0", "", "5")}, "", "no EUR rate for PLN 2020-01"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -244,7 +355,7 @@ func TestBuild_Errors(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			_, _, _, _, err := build(root, 2)
+			_, _, _, err := build(root, 2)
 			var e *Error
 			if !errors.As(err, &e) {
 				t.Fatalf("want *Error, got %v", err)
@@ -261,28 +372,9 @@ func TestBuild_Errors(t *testing.T) {
 	}
 }
 
-func TestBuild_SkippedCount(t *testing.T) {
-	root := t.TempDir()
-	writeBatch(t, root, "b1", []currencyRow{
-		{NetID: "7", PlayerID: "1", Currency: "EUR"},
-		{NetID: "7", PlayerID: "2", Currency: "RUB"},
-		{NetID: testNet, PlayerID: testPlayer, Currency: "EUR"},
-	})
-	row := []csvRow{r(1, "2021-11-01T10:00:00Z", "ROUND", "1", "0", "", "5")}
-	writeAccount(t, filepath.Join(root, "b1", "csv", "7", "1.csv"), row)
-	writeAccount(t, filepath.Join(root, "b1", "csv", testNet, testPlayer+".csv"), row)
-	ps, _, _, skipped, err := build(root, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if skipped != 1 || len(ps) != 2 {
-		t.Errorf("skipped %d, players %d", skipped, len(ps))
-	}
-}
-
 func TestBuild_MissingFileNamesFolder(t *testing.T) {
 	parent := t.TempDir()
-	_, _, _, _, err := build(filepath.Join(parent, "nope"), 2)
+	_, _, _, err := build(filepath.Join(parent, "nope"), 2)
 	if err == nil || !strings.Contains(err.Error(), "nope") || strings.Contains(err.Error(), parent) {
 		t.Errorf("err = %v", err)
 	}

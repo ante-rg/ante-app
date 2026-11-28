@@ -26,15 +26,15 @@ type accountRow struct {
 	hash           [32]byte
 }
 
-func listAccounts(in string, r rates, brands int) (accts []account, skipped int, err error) {
+func listAccounts(in string, r rates, brands int) ([]account, error) {
 	inBase := filepath.Base(in)
 	entries, err := os.ReadDir(in)
 	if err != nil {
-		return nil, 0, &Error{File: inBase, Rule: "cannot read folder"}
+		return nil, &Error{File: inBase, Rule: "cannot read folder"}
 	}
 	absIn, err := filepath.Abs(in)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	var rows []accountRow
 	seen := map[string]bool{}
@@ -51,12 +51,12 @@ func listAccounts(in string, r rates, brands int) (accts []account, skipped int,
 		}
 		file := e.Name() + "/account_currency.csv"
 		if rerr != nil {
-			return nil, 0, &Error{File: file, Rule: "cannot read file"}
+			return nil, &Error{File: file, Rule: "cannot read file"}
 		}
 		batches++
 		br, berr := readBatch(dir, file, data, r, seen)
 		if berr != nil {
-			return nil, 0, berr
+			return nil, berr
 		}
 		for _, x := range br {
 			nets[x.netNum] = true
@@ -64,10 +64,10 @@ func listAccounts(in string, r rates, brands int) (accts []account, skipped int,
 		rows = append(rows, br...)
 	}
 	if batches == 0 {
-		return nil, 0, &Error{File: inBase, Rule: "no batch folder with account_currency.csv"}
+		return nil, &Error{File: inBase, Rule: "no batch folder with account_currency.csv"}
 	}
 	if len(nets) != brands {
-		return nil, 0, &Error{File: inBase, Rule: fmt.Sprintf("want %d brands, found %d", brands, len(nets))}
+		return nil, &Error{File: inBase, Rule: fmt.Sprintf("want %d brands, found %d", brands, len(nets))}
 	}
 	codes := make([]int, 0, len(nets))
 	for n := range nets {
@@ -79,19 +79,16 @@ func listAccounts(in string, r rates, brands int) (accts []account, skipped int,
 		code[n] = fmt.Sprintf("P%d", i+1)
 	}
 
+	var accts []account
 	sort.Slice(rows, func(i, j int) bool { return bytes.Compare(rows[i].hash[:], rows[j].hash[:]) < 0 })
 	for i, x := range rows {
 		id := fmt.Sprintf("A%05d", i+1)
-		if skippedCurrencies[x.currency] {
-			skipped++
-			continue
-		}
 		if _, serr := os.Stat(x.path); serr != nil {
-			return nil, 0, &Error{File: "account " + id, Rule: "file listed in account_currency.csv is missing"}
+			return nil, &Error{File: "account " + id, Rule: "file listed in account_currency.csv is missing"}
 		}
 		accts = append(accts, account{ID: id, Operator: code[x.netNum], Currency: x.currency, Path: x.path})
 	}
-	return accts, skipped, nil
+	return accts, nil
 }
 
 func readBatch(dir, file string, data []byte, r rates, seen map[string]bool) ([]accountRow, error) {
@@ -143,7 +140,7 @@ func readBatch(dir, file string, data []byte, r rates, seen map[string]bool) ([]
 			return nil, bad("player_id", "duplicate account")
 		}
 		seen[key] = true
-		if _, ok := r[cur]; cur != "EUR" && !ok && !skippedCurrencies[cur] {
+		if _, ok := r.rate(cur); !ok {
 			if len(cur) == 3 && isUpperAlpha(cur) {
 				return nil, bad("currency", "no EUR rate for currency "+cur)
 			}

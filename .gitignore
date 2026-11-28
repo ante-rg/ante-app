@@ -2,7 +2,7 @@
 *.parquet
 *.csv
 !fixtures/**/*.csv
-!/api/internal/baseline/ecb_rates.csv
+!/api/internal/baseline/fx_eur_nbk_2026-11-26_v1.csv
 artifacts/
 !/api/internal/artifacts/
 data/

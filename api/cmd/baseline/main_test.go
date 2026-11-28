@@ -21,16 +21,16 @@ func export(t *testing.T, lastDay int) string {
 	}
 	events := map[string][]string{
 		"1/9911223344": {
-			"1,1," + day(0, "03:00:00") + ",ROUND,60,30,,100",
-			"2,2," + day(0, "03:01:40") + ",DepositWithdraw,,,50,150",
-			"3,3," + day(lastDay, "12:00:00") + ",ROUND,,,,95",
-			"4,4," + day(lastDay, "12:10:00") + ",ROUND,,,,90",
+			"1,1," + day(0, "03:00:00") + ",ROUND,g,60,30,,100,REAL",
+			"2,2," + day(0, "03:01:40") + ",DepositWithdraw,g,,,50,150,REAL",
+			"3,3," + day(lastDay, "12:00:00") + ",ROUND,g,1,0,,95,REAL",
+			"4,4," + day(lastDay, "12:10:00") + ",ROUND,g,1,0,,90,REAL",
 		},
-		"2/1":    {"1,1," + day(1, "10:00:00") + ",ROUND,,,,10", "2,2," + day(1, "10:01:00") + ",ROUND,,,,10"},
-		"3/1":    {"1,1," + day(0, "10:00:00") + ",ROUND,,,,10"},
-		"4/1":    {"1,1," + day(0, "10:00:00") + ",ROUND,,,,10"},
-		"4455/1": {"1,1," + day(0, "10:00:00") + ",ROUND,,,,10"},
-		"4455/2": {"1,1," + day(0, "10:00:00") + ",ROUND,,,,10"},
+		"2/1":    {"1,1," + day(1, "10:00:00") + ",ROUND,g,1,0,,10,REAL", "2,2," + day(1, "10:01:00") + ",ROUND,g,1,0,,10,REAL"},
+		"3/1":    {"1,1," + day(0, "10:00:00") + ",ROUND,g,1,0,,10,REAL"},
+		"4/1":    {"1,1," + day(0, "10:00:00") + ",ROUND,g,1,0,,10,REAL"},
+		"4455/1": {"1,1," + day(0, "10:00:00") + ",ROUND,g,1,0,,10,REAL"},
+		"4455/2": {"1,1," + day(0, "10:00:00") + ",ROUND,g,1,0,,10,REAL"},
 	}
 	list := "file,net_id,player_id,currency,currency_basis\n"
 	for k, rows := range events {
@@ -41,7 +41,7 @@ func export(t *testing.T, lastDay int) string {
 			currency = "RUB"
 		}
 		list += rel + "," + net + "," + player + "," + currency + ",x\n"
-		body := "player_id,event_id,event_order,timestamp,event_type,bet_amount,win_amount,amount,balance_after\n"
+		body := "player_id,event_id,event_order,timestamp,event_type,game_id,bet_amount,win_amount,amount,balance_after,funding_source\n"
 		for _, row := range rows {
 			body += player + "," + row + "\n"
 		}
@@ -98,10 +98,10 @@ func TestRun_WritesValidArtifacts(t *testing.T) {
 	limits, _ := card["limits"].([]any)
 	found := false
 	for _, l := range limits {
-		found = found || strings.Contains(l.(string), "1 accounts")
+		found = found || strings.Contains(l.(string), "eur-nbk-2026-11-26-v1")
 	}
 	if !found {
-		t.Errorf("limits = %v, want a skipped-accounts entry with 1 accounts", limits)
+		t.Errorf("limits = %v, want the fixed-rate snapshot entry", limits)
 	}
 	if card["default_day"] != float64(5) {
 		t.Errorf("default_day = %v, want 5", card["default_day"])
@@ -115,6 +115,9 @@ func TestRun_WritesValidArtifacts(t *testing.T) {
 	}
 	if parquets != 6 {
 		t.Errorf("stderr = %q", stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "players.parquet 6 rows") || strings.Contains(stderr.String(), "skipped") {
+		t.Errorf("RUB account must be kept and nothing skipped: %q", stderr.String())
 	}
 	logged := strings.NewReplacer(in, "", out, "").Replace(stderr.String())
 	for _, id := range []string{"9911223344", "4455"} {

@@ -50,7 +50,7 @@ func writeBatch(t *testing.T, root, batch string, rows []currencyRow) {
 	}
 }
 
-var testRates = rates{"SEK": {"2020-01": 10}}
+var testRates = rates{"EUR": 1, "SEK": 0.1, "RUB": 0.01}
 
 func TestListAccounts_PseudonymsAndBrands(t *testing.T) {
 	rowsA := []currencyRow{{NetID: "30", PlayerID: "501", Currency: "EUR"}, {NetID: "4", PlayerID: "502", Currency: "SEK"}}
@@ -59,12 +59,12 @@ func TestListAccounts_PseudonymsAndBrands(t *testing.T) {
 	writeBatch(t, root, "b1", rowsA)
 	writeBatch(t, root, "b2", rowsB)
 
-	accts, skipped, err := listAccounts(root, testRates, 3)
+	accts, err := listAccounts(root, testRates, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(accts) != 3 || skipped != 1 {
-		t.Fatalf("got %d accounts, %d skipped", len(accts), skipped)
+	if len(accts) != 4 {
+		t.Fatalf("got %d accounts, want 4 (RUB kept)", len(accts))
 	}
 
 	keys := []string{"30/501", "4/502", "100/503", "4/504"}
@@ -84,7 +84,7 @@ func TestListAccounts_PseudonymsAndBrands(t *testing.T) {
 				key = k
 			}
 		}
-		if key == "" || strings.HasPrefix(key, "100/") {
+		if key == "" {
 			t.Fatalf("unexpected account %+v", a)
 		}
 		if a.Operator != wantBrand[strings.Split(key, "/")[0]] {
@@ -101,7 +101,7 @@ func TestListAccounts_PseudonymsAndBrands(t *testing.T) {
 	root2 := t.TempDir()
 	writeBatch(t, root2, "b1", rowsB)
 	writeBatch(t, root2, "b2", rowsA)
-	accts2, skipped2, err := listAccounts(root2, testRates, 3)
+	accts2, err := listAccounts(root2, testRates, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestListAccounts_PseudonymsAndBrands(t *testing.T) {
 	for i := range accts {
 		accts[i].Path = ""
 	}
-	if skipped2 != skipped || !reflect.DeepEqual(accts, accts2) {
+	if !reflect.DeepEqual(accts, accts2) {
 		t.Errorf("batch order changed result:\n%v\n%v", accts, accts2)
 	}
 }
@@ -119,7 +119,7 @@ func TestListAccounts_PseudonymsAndBrands(t *testing.T) {
 func TestListAccounts_SamePlayerIDOnTwoBrands(t *testing.T) {
 	root := t.TempDir()
 	writeBatch(t, root, "b1", []currencyRow{{NetID: "4", PlayerID: "777", Currency: "EUR"}, {NetID: "30", PlayerID: "777", Currency: "EUR"}})
-	accts, _, err := listAccounts(root, testRates, 2)
+	accts, err := listAccounts(root, testRates, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestListAccounts_Errors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			tc.setup(t, root)
-			_, _, err := listAccounts(root, testRates, tc.brands)
+			_, err := listAccounts(root, testRates, tc.brands)
 			var e *Error
 			if !errors.As(err, &e) {
 				t.Fatalf("want *Error, got %v", err)
@@ -183,5 +183,20 @@ func TestListAccounts_Errors(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestListAccounts_RUBKZTUAHKept(t *testing.T) {
+	r, err := loadRates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	writeBatch(t, root, "b1", []currencyRow{
+		{NetID: "4", PlayerID: "1", Currency: "RUB"}, {NetID: "4", PlayerID: "2", Currency: "KZT"}, {NetID: "4", PlayerID: "3", Currency: "UAH"},
+	})
+	accts, err := listAccounts(root, r, 1)
+	if err != nil || len(accts) != 3 {
+		t.Fatalf("accts %d, err %v", len(accts), err)
 	}
 }
