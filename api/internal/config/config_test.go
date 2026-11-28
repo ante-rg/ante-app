@@ -71,3 +71,15 @@ func TestLoad_Auth(t *testing.T) {
 		})
 	}
 }
+
+func TestLoad_ScorerDBPassword(t *testing.T) {
+	m := map[string]string{"DATABASE_URL": "postgres://x", "AUTH_DEV_USER": "d", "SCORER_DB_PASSWORD": "pw"}
+	c, err := Load(env(m))
+	if err != nil || c.ScorerDBPassword != "pw" {
+		t.Fatalf("got %q, %v", c.ScorerDBPassword, err)
+	}
+	delete(m, "SCORER_DB_PASSWORD")
+	if c, err = Load(env(m)); err != nil || c.ScorerDBPassword != "" {
+		t.Fatalf("empty must be allowed, got %q, %v", c.ScorerDBPassword, err)
+	}
+}

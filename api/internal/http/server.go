@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -28,10 +29,11 @@ type DB interface {
 }
 
 type Server struct {
-	DB        DB
-	ScorerURL string
-	Client    *http.Client
-	Version   string
+	DB            DB
+	ScorerURL     string
+	ScorerTimeout time.Duration
+	Client        *http.Client
+	Version       string
 }
 
 var _ gen.StrictServerInterface = (*Server)(nil)

@@ -12,9 +12,12 @@ services:
     environment:
       DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-ante}@postgres:5432/postgres?sslmode=disable
       AUTH_DEV_USER: dev@localhost
+      SCORER_DB_PASSWORD: ${SCORER_DB_PASSWORD:-ante-scorer}
 
   scorer:
     build:
       context: ../scorer
     image: ante-app-scorer:local
+    environment:
+      PGPASSWORD: ${SCORER_DB_PASSWORD:-ante-scorer}
     ports: ["127.0.0.1:8000:8000"]
