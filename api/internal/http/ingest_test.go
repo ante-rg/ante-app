@@ -205,6 +205,7 @@ func TestIngest_Invalid(t *testing.T) {
 		"weekday":      ev(`,"weekday":0`),
 		"no seconds":   strings.Replace(ev(""), `,"seconds_from_first_event":0`, "", 1),
 		"product":      ev(`,"product":"POKER"`),
+		"negative pay": ev(`,"payment_amount_eur":-1`),
 		"too many":     `{"player_id":"X01","events":[` + strings.Join(many, ",") + `]}`,
 		"player_id":    strings.Replace(ev(""), `"X01"`, `"bad id"`, 1),
 		"empty events": `{"player_id":"X01","events":[]}`,

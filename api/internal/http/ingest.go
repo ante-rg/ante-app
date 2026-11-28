@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/ante-rg/ante-app/api/internal/gen"
 	"github.com/ante-rg/ante-app/api/internal/store"
@@ -37,6 +39,8 @@ func validateBatch(b *gen.EventBatch) string {
 			return fmt.Sprintf("events[%d].seconds_from_first_event must be at least 0", i)
 		case e.Product != nil && (!e.Product.Valid() || *e.Product == gen.LessThannil):
 			return fmt.Sprintf("events[%d].product is not a known product", i)
+		case e.EventType == gen.DEPOSIT && e.PaymentAmountEur != nil && *e.PaymentAmountEur < 0:
+			return fmt.Sprintf("events[%d].payment_amount_eur must not be negative", i)
 		case e.LocalHour != nil && (*e.LocalHour < 0 || *e.LocalHour > 23):
 			return fmt.Sprintf("events[%d].local_hour must be 0 to 23", i)
 		case e.Weekday != nil && (*e.Weekday < 1 || *e.Weekday > 7):
@@ -106,10 +110,58 @@ func (s *Server) IngestEvents(ctx context.Context, req gen.IngestEventsRequestOb
 	}
 
 	lastOrder := int(last)
-	return gen.IngestEvents503JSONResponse{
-		PlayerId:       b.PlayerId,
-		Accepted:       int(accepted),
-		Duplicates:     len(b.Events) - int(accepted),
-		LastEventOrder: &lastOrder,
+	accepted32, dups := int(accepted), len(b.Events)-int(accepted)
+	res, err := s.score(ctx, code, b.PlayerId)
+	if err != nil {
+		kind := "transport"
+		var se *scoreError
+		if errors.As(err, &se) {
+			kind = se.kind
+		}
+		slog.Warn("scorer call failed", "kind", kind)
+		return gen.IngestEvents503JSONResponse{PlayerId: b.PlayerId, Accepted: accepted32, Duplicates: dups, LastEventOrder: &lastOrder}, nil
+	}
+	reasons, err := json.Marshal(res.Reasons)
+	if err != nil {
+		return nil, fmt.Errorf("ingest: encode reasons: %w", err)
+	}
+	var stored pgtype.Float4
+	var score *float32
+	if res.Score != nil {
+		stored = pgtype.Float4{Float32: float32(*res.Score), Valid: true}
+		score = &stored.Float32
+	}
+	qs := store.New(s.DB)
+	var bnd *gen.Band
+	m, err := s.loadActive(ctx)
+	switch {
+	case err == nil:
+		cut, err := qs.BandCutoffs(ctx, store.BandCutoffsParams{ModelVersion: m.Version, Day: m.defaultDay()})
+		switch {
+		case err == nil:
+			bnd = band(res.Score, cutoff(cut.HighMin), cutoff(cut.ElevatedMin))
+		case !errors.Is(err, pgx.ErrNoRows):
+			return nil, fmt.Errorf("ingest: band cutoffs: %w", err)
+		}
+	case !errors.Is(err, errNoActiveModel) && !errors.Is(err, errNoRanks):
+		return nil, fmt.Errorf("ingest: active model: %w", err)
+	}
+	if err := qs.InsertLiveScore(ctx, store.InsertLiveScoreParams{
+		PlayerID: b.PlayerId, LastEventOrder: res.LastEvent, Score: stored, Reasons: reasons, ModelVersion: res.ModelVersion,
+	}); err != nil {
+		return nil, fmt.Errorf("ingest: insert live score: %w", err)
+	}
+	scorerLast := int(res.LastEvent)
+	return gen.IngestEvents200JSONResponse{
+		PlayerId: b.PlayerId, Accepted: accepted32, Duplicates: dups, LastEventOrder: &scorerLast,
+		Score: score, Band: bnd, Reasons: &res.Reasons, ModelVersion: &res.ModelVersion,
 	}, nil
+}
+
+func cutoff(v pgtype.Float4) *float64 {
+	if !v.Valid {
+		return nil
+	}
+	f := float64(v.Float32)
+	return &f
 }

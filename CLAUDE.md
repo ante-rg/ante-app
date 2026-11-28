@@ -72,10 +72,9 @@ api/            Go module (github.com/ante-rg/ante-app/api)
   internal/config/ environment config
   internal/db/    pgx pool, goose migrations applied on start
   internal/gen/   oapi-codegen output. Never edit by hand.
-  internal/http/  chi router, handlers, middleware (request id, slog)
+  internal/http/  chi router, handlers, middleware (request id, slog), scorer.go (client for the Python scorer)
   internal/testdb/ testcontainers Postgres for tests
   internal/store/ sqlc queries (queries/*.sql) and generated code
-  internal/scorer/ (later) client for the Python scorer
   migrations/     goose SQL migrations, embedded in the binary
 scorer/         Python 3.12 FastAPI service, managed with uv
   src/scorer/     app code
