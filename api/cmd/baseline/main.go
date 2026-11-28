@@ -28,8 +28,8 @@ func main() {
 func run(args []string, stderr io.Writer) error {
 	flags := flag.NewFlagSet("baseline", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	in := flags.String("in", "", "folder with events.parquet and rounds.parquet (required)")
-	out := flags.String("out", "../artifacts/tsi100-baseline-v0", "output folder, must not exist or be empty")
+	in := flags.String("in", "", "folder with the v4 batch folders (required)")
+	out := flags.String("out", "../artifacts/v4-baseline-v0", "output folder, must not exist or be empty")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
