@@ -12,18 +12,18 @@ import (
 )
 
 const getMaxRankDay = `-- name: GetMaxRankDay :one
-SELECT count(*) AS ranks, coalesce(max(day), 0)::int AS max_day FROM daily_ranks WHERE model_version = $1
+SELECT (max(day) IS NOT NULL)::bool AS has_ranks, coalesce(max(day), 0)::int AS max_day FROM daily_ranks WHERE model_version = $1
 `
 
 type GetMaxRankDayRow struct {
-	Ranks  int64
-	MaxDay int32
+	HasRanks bool
+	MaxDay   int32
 }
 
 func (q *Queries) GetMaxRankDay(ctx context.Context, modelVersion string) (GetMaxRankDayRow, error) {
 	row := q.db.QueryRow(ctx, getMaxRankDay, modelVersion)
 	var i GetMaxRankDayRow
-	err := row.Scan(&i.Ranks, &i.MaxDay)
+	err := row.Scan(&i.HasRanks, &i.MaxDay)
 	return i, err
 }
 

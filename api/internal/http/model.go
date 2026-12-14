@@ -75,7 +75,7 @@ func (s *Server) loadActive(ctx context.Context) (activeModel, error) {
 	if err != nil {
 		return activeModel{}, err
 	}
-	if r.Ranks == 0 {
+	if !r.HasRanks {
 		return activeModel{}, errNoRanks
 	}
 	return activeModel{Version: row.ModelVersion, Card: c, MaxDay: r.MaxDay}, nil

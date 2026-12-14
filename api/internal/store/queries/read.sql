@@ -1,5 +1,5 @@
 -- name: GetMaxRankDay :one
-SELECT count(*) AS ranks, coalesce(max(day), 0)::int AS max_day FROM daily_ranks WHERE model_version = @model_version;
+SELECT (max(day) IS NOT NULL)::bool AS has_ranks, coalesce(max(day), 0)::int AS max_day FROM daily_ranks WHERE model_version = @model_version;
 
 -- name: ListQueue :many
 SELECT r.player_id, p.operator_code, p.last_day, r.rank, r.score, r.band,

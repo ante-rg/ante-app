@@ -1,14 +1,21 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
 import { getOperators, type OperatorSummary } from '../api/client';
-import { BandSquares } from '../components/BandSquares';
+import { BandSquares, playersPerSquare } from '../components/BandSquares';
 import { useReplayDay } from '../replay/ReplayDay';
 
 const COLUMNS = 9;
 
-function Strip({ o }: { o: OperatorSummary }) {
+function Strip({ o, per }: { o: OperatorSummary; per: number }) {
   return (
-    <BandSquares className="pop pop-row" high={o.high} elevated={o.elevated} low={o.low} none={o.insufficient_data} />
+    <BandSquares
+      className="pop pop-row"
+      high={o.high}
+      elevated={o.elevated}
+      low={o.low}
+      none={o.insufficient_data}
+      per={per}
+    />
   );
 }
 
@@ -20,6 +27,7 @@ export function OperatorsScreen() {
     queryFn: ({ signal }) => getOperators(day, signal),
     placeholderData: (prev, prevQuery) => (prevQuery && (prevQuery.queryKey[1] as number) <= day ? prev : undefined),
   });
+  const per = playersPerSquare(Math.max(0, ...(data?.items.map((o) => o.players) ?? [])));
 
   return (
     <section className="screen" aria-labelledby="ops-title">
@@ -28,7 +36,7 @@ export function OperatorsScreen() {
           <h1 id="ops-title">Operators</h1>
           <p className="soft">
             Band counts for each brand as of day {day}. Bands rank all five brands together: high is the group's top
-            10%, elevated the next 10%.
+            10%, elevated the next 10%.{per > 1 && ` Each square is ${per} players.`}
           </p>
         </div>
       </div>
@@ -69,7 +77,7 @@ export function OperatorsScreen() {
                       </td>
                       <td className="r">{o.players}</td>
                       <td>
-                        <Strip o={o} />
+                        <Strip o={o} per={per} />
                       </td>
                       <td className="r">{o.high}</td>
                       <td className="r">{o.elevated}</td>
