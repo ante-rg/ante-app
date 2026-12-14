@@ -164,7 +164,7 @@ export interface paths {
          * Submit a batch of events for one player and get the current score
          * @description Idempotent per (operator, player_id, event_order): repeated events are counted as duplicates and ignored.
          *     The band is derived from the score cut-offs of the latest replay ranking.
-         *     The brand comes from the API key; a key can write only its own brand's players. Until live scoring lands the endpoint stores events and answers 503 with score null.
+         *     The brand comes from the API key; a key can write only its own brand's players. If the scorer fails or does not answer within 5 seconds, the events stay stored and the answer is 503 with score null.
          */
         post: operations["ingestEvents"];
         delete?: never;

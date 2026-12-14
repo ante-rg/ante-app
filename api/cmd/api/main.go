@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/ante-rg/ante-app/api/internal/auth"
 	"github.com/ante-rg/ante-app/api/internal/config"
 	"github.com/ante-rg/ante-app/api/internal/db"
@@ -46,6 +48,9 @@ func run() error {
 	if err := db.Migrate(ctx, pool); err != nil {
 		return err
 	}
+	if err := applyScorerPassword(ctx, pool, cfg.ScorerDBPassword); err != nil {
+		return err
+	}
 
 	api := apihttp.NewAPIHandler(&apihttp.Server{
 		DB:        pool,
@@ -76,4 +81,12 @@ func run() error {
 		return err
 	}
 	return nil
+}
+
+func applyScorerPassword(ctx context.Context, pool *pgxpool.Pool, password string) error {
+	if password == "" {
+		slog.Warn("SCORER_DB_PASSWORD is not set; the scorer cannot read events")
+		return nil
+	}
+	return db.SetScorerPassword(ctx, pool, password)
 }

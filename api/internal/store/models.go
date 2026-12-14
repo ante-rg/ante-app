@@ -55,6 +55,15 @@ type Event struct {
 	ReceivedAt   pgtype.Timestamptz
 }
 
+type LiveScore struct {
+	PlayerID       string
+	ScoredAt       pgtype.Timestamptz
+	LastEventOrder int64
+	Score          pgtype.Float4
+	Reasons        []byte
+	ModelVersion   string
+}
+
 type Model struct {
 	ModelVersion string
 	Card         []byte

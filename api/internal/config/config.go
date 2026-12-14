@@ -13,6 +13,8 @@ type Config struct {
 	Addr        string
 	WebDir      string
 
+	ScorerDBPassword string
+
 	AuthDevUser        string
 	CFAccessTeamDomain string
 	CFAccessAUD        string
@@ -24,6 +26,8 @@ func Load(getenv func(string) string) (Config, error) {
 		ScorerURL:   orDefault(getenv("SCORER_URL"), "http://localhost:8000"),
 		Addr:        orDefault(getenv("ADDR"), ":8080"),
 		WebDir:      orDefault(getenv("WEB_DIR"), "../web/dist"),
+
+		ScorerDBPassword: getenv("SCORER_DB_PASSWORD"),
 
 		AuthDevUser:        getenv("AUTH_DEV_USER"),
 		CFAccessTeamDomain: strings.TrimSuffix(getenv("CF_ACCESS_TEAM_DOMAIN"), "/"),
