@@ -3,7 +3,7 @@ import { type KeyboardEvent, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { getQueue, type Queue, type QueueItem } from '../api/client';
 import { BandChip } from '../components/BandChip';
-import { BandSquares } from '../components/BandSquares';
+import { BandSquares, playersPerSquare } from '../components/BandSquares';
 import { Sparkline } from '../components/Sparkline';
 import { outcomeLabel } from '../format';
 import { useReplayDay } from '../replay/ReplayDay';
@@ -29,13 +29,16 @@ function Population({ counts, day }: { counts: Queue['counts']; day: number }) {
     { cls: 'n', n: none, label: 'not enough data' },
   ];
   const total = playerTotal(counts);
+  const per = playersPerSquare(total);
   return (
     <div className="panel panel-b">
       <div className="panel-h-row">
         <h2>All {total} players by band</h2>
-        <span className="example">Each square is one player, ordered by score.</span>
+        <span className="example">
+          {per === 1 ? 'Each square is one player' : `Each square is ${per} players`}, ordered by score.
+        </span>
       </div>
-      <BandSquares className="pop" high={high} elevated={elevated} low={low} none={none} />
+      <BandSquares className="pop" high={high} elevated={elevated} low={low} none={none} per={per} />
       <div className="popkey">
         {groups.map((g) => (
           <span key={g.cls}>

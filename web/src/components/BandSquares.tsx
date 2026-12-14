@@ -4,9 +4,20 @@ interface BandSquaresProps {
   low: number;
   none: number;
   className: string;
+  per?: number;
 }
 
-export function BandSquares({ high, elevated, low, none, className }: BandSquaresProps) {
+const MAX_SQUARES = 200;
+
+export function playersPerSquare(total: number): number {
+  return Math.max(1, Math.ceil(total / MAX_SQUARES));
+}
+
+function squares(n: number, per: number): number {
+  return n > 0 ? Math.max(1, Math.round(n / per)) : 0;
+}
+
+export function BandSquares({ high, elevated, low, none, className, per = 1 }: BandSquaresProps) {
   const groups = [
     { cls: 'h', n: high },
     { cls: 'e', n: elevated },
@@ -21,7 +32,7 @@ export function BandSquares({ high, elevated, low, none, className }: BandSquare
     >
       {groups.flatMap((g) =>
         // biome-ignore lint/suspicious/noArrayIndexKey: static squares, never reordered
-        Array.from({ length: g.n }, (_, i) => <i key={`${g.cls}${i}`} className={g.cls} />),
+        Array.from({ length: squares(g.n, per) }, (_, i) => <i key={`${g.cls}${i}`} className={g.cls} />),
       )}
     </div>
   );
