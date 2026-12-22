@@ -14,6 +14,15 @@ import (
 	"github.com/ante-rg/ante-app/api/internal/fakeartifacts"
 )
 
+const DayZero = "2021-11-01"
+
+var (
+	zeroTime, _ = time.Parse(time.DateOnly, DayZero)
+	dataEnd, _  = time.Parse(time.DateOnly, "2026-11-01")
+)
+
+func dayOf(ts time.Time) int32 { return int32(ts.Add(time.Hour).Sub(zeroTime) / (24 * time.Hour)) }
+
 const (
 	maxDay      = 36500
 	nightEnd    = 5
@@ -139,14 +148,10 @@ func readAccount(a account, r rates) (p fakeartifacts.Player, ss []fakeartifacts
 	if len(evs) == 0 {
 		return p, nil, nil, bad(0, "", "no events")
 	}
-	t0 := evs[0].ts
-	for _, e := range evs {
-		if e.ts.Before(t0) {
-			t0 = e.ts
-		}
-	}
 	ac = &acct{balances: map[int32]balance{}}
-	p = fakeartifacts.Player{ID: a.ID, Operator: a.Operator}
+	p = fakeartifacts.Player{ID: a.ID, Operator: a.Operator, FirstDay: math.MaxInt32}
+	var ends []time.Time
+	var excluded time.Time
 	var cur *fakeartifacts.Session
 	var minTs, maxTs, prevTs time.Time
 	var dep, net float64
@@ -157,16 +162,22 @@ func readAccount(a account, r rates) (p fakeartifacts.Player, ss []fakeartifacts
 		}
 		cur.DurationS = int32(maxTs.Sub(minTs) / time.Second)
 		cur.DepositsEUR, cur.NetResultEUR = cents(dep), cents(net)
+		cur.Day, ends = dayOf(maxTs), append(ends, maxTs)
 		cur.IsChase = fakeartifacts.IsChase(cur.DurationS, cur.DepositsN, cur.NetResultEUR)
 		ss = append(ss, *cur)
 	}
 	for i, e := range evs {
-		d := int64(e.ts.Sub(t0) / (24 * time.Hour))
-		if d > maxDay {
+		if e.ts.Before(zeroTime) {
+			return p, nil, nil, bad(e.line, "timestamp", "before day zero")
+		}
+		day := dayOf(e.ts)
+		if day > maxDay {
 			return p, nil, nil, bad(e.line, "timestamp", "out of range")
 		}
-		day := int32(d)
-		p.LastDay = max(p.LastDay, day)
+		p.FirstDay, p.LastDay = min(p.FirstDay, day), max(p.LastDay, day)
+		if e.typ == "selfexclusevOn" && (excluded.IsZero() || e.ts.Before(excluded)) {
+			excluded = e.ts
+		}
 		if b, ok := ac.balances[day]; !ok || e.order > b.order {
 			ac.balances[day] = balance{e.order, cents(e.bal * e.eur)}
 		}
@@ -178,7 +189,7 @@ func readAccount(a account, r rates) (p fakeartifacts.Player, ss []fakeartifacts
 		}
 		if cur == nil || gap || e.ts.Sub(prevTs) > sessionGap {
 			closeSession()
-			cur = &fakeartifacts.Session{PlayerID: a.ID, No: int32(len(ss) + 1), StartDay: day,
+			cur = &fakeartifacts.Session{PlayerID: a.ID, No: int32(len(ss) + 1),
 				IsNight: e.ts.UTC().Hour() <= nightEnd}
 			minTs, maxTs, dep, net = e.ts, e.ts, 0, 0
 		}
@@ -199,7 +210,21 @@ func readAccount(a account, r rates) (p fakeartifacts.Player, ss []fakeartifacts
 	}
 	closeSession()
 	p.SessionCount = int32(len(ss))
+	p.Cutoffs = cutoffs(ends, excluded)
 	return p, ss, ac, nil
+}
+
+func cutoffs(ends []time.Time, excluded time.Time) []int32 {
+	var out []int32
+	for _, end := range ends {
+		c := (dayOf(end)/7 + 1) * 7
+		at := zeroTime.AddDate(0, 0, int(c))
+		if end.After(at.AddDate(0, 0, -7)) && !at.After(dataEnd) && (excluded.IsZero() || excluded.After(at)) {
+			out = append(out, c)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 var validFunding = map[string]bool{"REAL": true, "BONUS": true, "MIXED": true}
@@ -272,10 +297,10 @@ func activity(accts map[string]*acct, ss []fakeartifacts.Session) []fakeartifact
 	}
 	byDay := map[dayKey]*fakeartifacts.Activity{}
 	for _, s := range ss {
-		k := dayKey{s.PlayerID, s.StartDay}
+		k := dayKey{s.PlayerID, s.Day}
 		a := byDay[k]
 		if a == nil {
-			a = &fakeartifacts.Activity{PlayerID: s.PlayerID, Day: s.StartDay}
+			a = &fakeartifacts.Activity{PlayerID: s.PlayerID, Day: s.Day}
 			byDay[k] = a
 		}
 		a.DepositsN += s.DepositsN

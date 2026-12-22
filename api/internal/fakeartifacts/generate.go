@@ -16,7 +16,9 @@ const (
 	escalatingCount = 15
 	minLastDay      = 50
 	maxLastDay      = 700
-	defaultDay      = 120
+	dayZero         = "2024-01-01"
+	defaultDay      = 119
+	maxFirstDay     = 56
 	sampleListSize  = 10
 
 	escalateFrom  = 0.6
@@ -36,20 +38,20 @@ const (
 	ruleThreshold = 2000.0
 	ruleID        = "R_DEP_2000_30D"
 	ruleText      = "Deposits over 2,000 € in 30 days"
-	minScoreDay   = 7
 )
 
 type Player struct {
-	ID, Operator                        string
-	LastDay, SessionCount, DepositCount int32
-	Escalating                          bool
+	ID, Operator                                  string
+	FirstDay, LastDay, SessionCount, DepositCount int32
+	Escalating                                    bool
+	Cutoffs                                       []int32
 }
 
 type Session struct {
-	PlayerID                           string
-	No, StartDay, DurationS, DepositsN int32
-	DepositsEUR, NetResultEUR          float64
-	IsNight, IsChase                   bool
+	PlayerID                      string
+	No, Day, DurationS, DepositsN int32
+	DepositsEUR, NetResultEUR     float64
+	IsNight, IsChase              bool
 }
 
 type Activity struct {
@@ -67,7 +69,7 @@ type Reason struct {
 type Score struct {
 	PlayerID string
 	Day      int32
-	Score    *float64
+	Score    float64
 	Reasons  []Reason
 }
 
@@ -90,42 +92,60 @@ type Dataset struct {
 	RuleFlags  []RuleFlag
 	Sample     []SampleRow
 	DefaultDay int32
-}
-
-type dense struct {
-	dep          []float64
-	night, chase []int
-	dep30        []float64
+	DayZero    string
 }
 
 func Generate(seed int64) Dataset {
 	rng := rand.New(rand.NewPCG(uint64(seed), uint64(seed)))
 	rng2 := rand.New(rand.NewPCG(uint64(seed), uint64(seed)+1))
+	rng3 := rand.New(rand.NewPCG(uint64(seed), uint64(seed)+3))
 	players := genPlayers(rng)
 	burst := pickBursts(rng2, players)
 	var sessions []Session
 	var act []Activity
 	for i := range players {
 		sess, a := genHistory(rng, rng2, &players[i], burst[i])
+		shift(&players[i], sess, a, int32(rng3.IntN(maxFirstDay+1)))
 		sessions = append(sessions, sess...)
 		act = append(act, a...)
 	}
-	return Derive(players, sessions, act, defaultDay, seed)
+	return Derive(dayZero, players, sessions, act, defaultDay, seed)
 }
 
-func Derive(players []Player, sessions []Session, act []Activity, defaultDay int32, seed int64) Dataset {
-	ds := Dataset{Players: players, Sessions: sessions, Activity: act, DefaultDay: defaultDay}
+func shift(p *Player, sess []Session, act []Activity, first int32) {
+	p.FirstDay = first
+	p.LastDay += first
+	for i := range sess {
+		sess[i].Day += first
+	}
+	for i := range act {
+		act[i].Day += first
+		if c := (act[i].Day/7 + 1) * 7; len(p.Cutoffs) == 0 || p.Cutoffs[len(p.Cutoffs)-1] != c {
+			p.Cutoffs = append(p.Cutoffs, c)
+		}
+	}
+}
+
+func Derive(dayZero string, players []Player, sessions []Session, act []Activity, defaultDay int32, seed int64) Dataset {
+	ds := Dataset{Players: players, Sessions: sessions, Activity: act, DefaultDay: defaultDay, DayZero: dayZero}
 	byPlayer := map[string][]Activity{}
 	for _, a := range act {
 		byPlayer[a.PlayerID] = append(byPlayer[a.PlayerID], a)
 	}
-	series := make([]dense, len(players))
-	for i := range players {
-		series[i] = buildDense(&players[i], byPlayer[players[i].ID])
-	}
-	for i, p := range players {
-		ds.Scores = append(ds.Scores, scoresFor(p, series[i])...)
-		ds.RuleFlags = append(ds.RuleFlags, flagsFor(p, series[i])...)
+	for _, p := range players {
+		for _, c := range p.Cutoffs {
+			dep30, _, chase := window(byPlayer[p.ID], c, 30)
+			_, night, _ := window(byPlayer[p.ID], c, 7)
+			ds.Scores = append(ds.Scores, Score{
+				PlayerID: p.ID,
+				Day:      c,
+				Score:    math.Round(dep30/(dep30+ruleThreshold)*1e4) / 1e4,
+				Reasons:  reasons(dep30, night, chase),
+			})
+			if dep30 > ruleThreshold {
+				ds.RuleFlags = append(ds.RuleFlags, RuleFlag{PlayerID: p.ID, Day: c, RuleID: ruleID, RuleText: ruleText})
+			}
+		}
 	}
 	ds.Sample = buildSample(rand.New(rand.NewPCG(uint64(seed), uint64(seed)+2)), ds)
 	return ds
@@ -170,7 +190,7 @@ func pickBursts(rng2 *rand.Rand, ps []Player) []int32 {
 func burstSession(rng2 *rand.Rand, p *Player, day int32) Session {
 	return Session{
 		PlayerID:     p.ID,
-		StartDay:     day,
+		Day:          day,
 		DurationS:    int32(5+rng2.IntN(56)) * 60,
 		DepositsN:    1,
 		DepositsEUR:  float64(ruleThreshold + 100 + float64(rng2.IntN(400))),
@@ -227,7 +247,7 @@ func genHistory(rng, rng2 *rand.Rand, p *Player, burstDay int32) ([]Session, []A
 }
 
 func genSession(rng *rand.Rand, p *Player, day int32, late bool, ramp, growth float64) Session {
-	s := Session{PlayerID: p.ID, StartDay: day}
+	s := Session{PlayerID: p.ID, Day: day}
 	night := nightProb
 	if late {
 		night = nightProbEsc
@@ -268,48 +288,15 @@ func addToActivity(a *Activity, s Session) {
 	}
 }
 
-func buildDense(p *Player, act []Activity) dense {
-	n := int(p.LastDay) + 1
-	d := dense{dep: make([]float64, n), night: make([]int, n), chase: make([]int, n), dep30: make([]float64, n)}
+func window(act []Activity, cutoff, days int32) (deposits float64, night, chase int) {
 	for _, a := range act {
-		d.dep[a.Day] = a.DepositsEUR
-		d.night[a.Day] = int(a.NightSessionsN)
-		d.chase[a.Day] = int(a.ChaseSessionsN)
-	}
-	for day := range d.dep30 {
-		d.dep30[day] = sumF(d.dep, day, 30)
-	}
-	return d
-}
-
-func sumF(x []float64, day, w int) float64 {
-	var s float64
-	for i := max(0, day-w+1); i <= day; i++ {
-		s += x[i]
-	}
-	return s
-}
-
-func sumI(x []int, day, w int) int {
-	var s int
-	for i := max(0, day-w+1); i <= day; i++ {
-		s += x[i]
-	}
-	return s
-}
-
-func scoresFor(p Player, d dense) []Score {
-	out := make([]Score, 0, len(d.dep))
-	for day := range d.dep {
-		s := Score{PlayerID: p.ID, Day: int32(day)}
-		if day >= minScoreDay {
-			v := math.Round(d.dep30[day]/(d.dep30[day]+ruleThreshold)*1e4) / 1e4
-			s.Score = &v
-			s.Reasons = reasons(d.dep30[day], sumI(d.night, day, 7), sumI(d.chase, day, 30))
+		if a.Day >= cutoff-days && a.Day < cutoff {
+			deposits += a.DepositsEUR
+			night += int(a.NightSessionsN)
+			chase += int(a.ChaseSessionsN)
 		}
-		out = append(out, s)
 	}
-	return out
+	return deposits, night, chase
 }
 
 func reasons(dep30 float64, night, chase int) []Reason {
@@ -322,39 +309,27 @@ func reasons(dep30 float64, night, chase int) []Reason {
 	return rs
 }
 
-func flagsFor(p Player, d dense) []RuleFlag {
-	var out []RuleFlag
-	for day, v := range d.dep30 {
-		if v > ruleThreshold {
-			out = append(out, RuleFlag{PlayerID: p.ID, Day: int32(day), RuleID: ruleID, RuleText: ruleText})
-		}
-	}
-	return out
-}
-
 func buildSample(rng *rand.Rand, ds Dataset) []SampleRow {
-	eff := func(p Player) int32 { return min(ds.DefaultDay, p.LastDay) }
-	scoreAt := map[string][]*float64{}
+	score := map[string]float64{}
 	for _, s := range ds.Scores {
-		scoreAt[s.PlayerID] = append(scoreAt[s.PlayerID], s.Score)
+		if s.Day == ds.DefaultDay {
+			score[s.PlayerID] = s.Score
+		}
 	}
-	lastDay := map[string]int32{}
+	var eligible []Player
 	for _, p := range ds.Players {
-		lastDay[p.ID] = p.LastDay
+		if _, ok := score[p.ID]; ok {
+			eligible = append(eligible, p)
+		}
 	}
-	flagDays := map[string]int{}
+	flagWeeks := map[string]int{}
 	for _, f := range ds.RuleFlags {
-		if f.Day <= min(ds.DefaultDay, lastDay[f.PlayerID]) {
-			flagDays[f.PlayerID]++
+		if f.Day <= ds.DefaultDay {
+			flagWeeks[f.PlayerID]++
 		}
 	}
-	model := topN(ds.Players, func(p Player) float64 {
-		if s := scoreAt[p.ID][eff(p)]; s != nil {
-			return *s
-		}
-		return -1
-	}, 0)
-	rules := topN(ds.Players, func(p Player) float64 { return float64(flagDays[p.ID]) }, 1)
+	model := topN(eligible, func(p Player) float64 { return score[p.ID] }, 0)
+	rules := topN(eligible, func(p Player) float64 { return float64(flagWeeks[p.ID]) }, 1)
 	return mergeSample(rng, model, rules)
 }
 

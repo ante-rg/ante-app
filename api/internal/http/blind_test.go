@@ -2,7 +2,9 @@ package http_test
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,12 +18,13 @@ const (
 
 func blindFixture() *fixture {
 	f := queueFixture()
-	sy := fxPlayer{ID: "SY", Operator: "P1", LastDay: 2, Reasons: map[int32]string{}}
-	for d := 0; d <= 2; d++ {
-		sy.Scores = append(sy.Scores, sc(0.1))
-	}
-	f.Players = append(f.Players, sy)
-	f.Sample = []fxSample{{"S07", "model", 0}, {"S03", "rules", 1}, {"S15", "both", 2}, {"SY", "model", 3}}
+	f.Players[0].Flags = []int32{7}
+	f.Players[0].Activity = []fxActivity{{Day: 5}}
+	f.Players = append(f.Players,
+		fxPlayer{ID: "SY", Operator: "P1", LastDay: 30, Activity: []fxActivity{{Day: 5}}},
+		fxPlayer{ID: "SZ", Operator: "P1", FirstDay: 21, LastDay: 30},
+	)
+	f.Sample = []fxSample{{"A01", "model", 0}, {"A03", "rules", 1}, {"B05", "both", 2}, {"SY", "model", 3}, {"SZ", "rules", 4}}
 	return f
 }
 
@@ -46,18 +49,27 @@ func statuses(items []map[string]any) string {
 func seedBlindReviews(t *testing.T, s *apihttp.Server) {
 	t.Helper()
 	for _, c := range []struct{ email, player, mode string }{
-		{reviewerA, "S07", "blind"}, {reviewerA, "S03", "normal"}, {reviewerB, "S15", "blind"},
+		{reviewerA, "A01", "blind"}, {reviewerA, "A03", "normal"}, {reviewerB, "B05", "blind"},
 	} {
 		path := "/api/v1/players/" + c.player + "/reviews"
-		if rec, b := send(t, s, http.MethodPost, path, reviewBody(4, "no_concern", "", c.mode), c.email); rec.Code != 201 {
+		if rec, b := send(t, s, http.MethodPost, path, reviewBody(14, "no_concern", "", c.mode), c.email); rec.Code != 201 {
 			t.Fatalf("post %s: %d %v", c.player, rec.Code, b)
 		}
 	}
 }
 
+func keySet(m map[string]json.RawMessage) string {
+	return strings.Join(slices.Sorted(maps.Keys(m)), ",")
+}
+
+var blindHidden = []string{
+	"score", "band", "rank", "rank_of", "reasons", "score_trend", "main_reason", "flagged_by_rules",
+	"first_high_day", "first_rule_flag_day", "rule_flags", "source", "position",
+}
+
 func TestBlindQueue_OrderAndFields(t *testing.T) {
 	s := serve(t, blindFixture())
-	rec, _ := send(t, s, http.MethodGet, "/api/v1/queue?as_of_day=5&mode=blind", "", reviewerA)
+	rec, _ := send(t, s, http.MethodGet, "/api/v1/queue?as_of_day=21&mode=blind", "", reviewerA)
 	var body struct {
 		Mode   string                       `json:"mode"`
 		Counts json.RawMessage              `json:"counts"`
@@ -71,24 +83,34 @@ func TestBlindQueue_OrderAndFields(t *testing.T) {
 	var got []string
 	for _, it := range body.Items {
 		got = append(got, strings.Trim(string(it["player_id"]), `"`))
-		wantKeys(t, it, false, "rank", "score", "band", "score_trend_30d", "main_reason", "flagged_by_rules", "source", "position")
+		wantKeys(t, it, false, blindHidden...)
 	}
-	eq(t, "ids", strings.Join(got, ","), "S07,S03,S15,SY")
-	sy := body.Items[3]
-	eq(t, "effective_day", string(sy["effective_day"]), "2")
-	eq(t, "history_ended_on_day", string(sy["history_ended_on_day"]), "2")
+	eq(t, "ids", strings.Join(got, ","), "A01,A03,B05,SY")
+	eq(t, "item keys in and outside the queue", keySet(body.Items[3]), keySet(body.Items[0]))
+	eq(t, "days_observed", string(body.Items[3]["days_observed"]), "21")
+	eq(t, "last_active_day", string(body.Items[3]["last_active_day"]), "5")
 }
 
-func TestBlindQueue_IgnoresBandAndCapacity(t *testing.T) {
+func TestBlindPlayer_SameKeysInAndOutsideQueue(t *testing.T) {
 	s := serve(t, blindFixture())
-	items := itemsOf(t, blindGet(t, s, "/api/v1/queue?as_of_day=5&mode=blind&band=high&capacity=1", reviewerA))
-	eq(t, "ids", ids(items), "S07,S03,S15,SY")
+	for _, path := range []string{"", "/timeline"} {
+		in := rawKeys(t, s, "/api/v1/players/A01"+path+"?as_of_day=21&mode=blind")
+		out := rawKeys(t, s, "/api/v1/players/SY"+path+"?as_of_day=21&mode=blind")
+		wantKeys(t, in, false, append([]string{"scores"}, blindHidden...)...)
+		eq(t, "keys of "+path, keySet(out), keySet(in))
+	}
+}
+
+func TestBlindQueue_IgnoresBand(t *testing.T) {
+	s := serve(t, blindFixture())
+	items := itemsOf(t, blindGet(t, s, "/api/v1/queue?as_of_day=21&mode=blind&band=low", reviewerA))
+	eq(t, "ids", ids(items), "A01,A03,B05,SY")
 }
 
 func TestBlindQueue_OperatorFilter(t *testing.T) {
 	s := serve(t, blindFixture())
-	eq(t, "P2", ids(itemsOf(t, blindGet(t, s, "/api/v1/queue?as_of_day=5&mode=blind&operator=P2", reviewerA))), "S15")
-	body := blindGet(t, s, "/api/v1/queue?as_of_day=5&mode=blind&operator=P9", reviewerA)
+	eq(t, "P2", ids(itemsOf(t, blindGet(t, s, "/api/v1/queue?as_of_day=21&mode=blind&operator=P2", reviewerA))), "B05")
+	body := blindGet(t, s, "/api/v1/queue?as_of_day=21&mode=blind&operator=P9", reviewerA)
 	if items, ok := body["items"].([]any); !ok || len(items) != 0 {
 		t.Fatalf("items = %v", body["items"])
 	}
@@ -97,24 +119,18 @@ func TestBlindQueue_OperatorFilter(t *testing.T) {
 func TestBlindQueue_OwnBlindReviewsOnly(t *testing.T) {
 	s := serve(t, blindFixture())
 	seedBlindReviews(t, s)
-	base := "/api/v1/queue?as_of_day=5&mode=blind"
+	base := "/api/v1/queue?as_of_day=21&mode=blind"
 	eq(t, "a", statuses(itemsOf(t, blindGet(t, s, base, reviewerA))),
-		"S07:reviewed:no_concern,S03:pending:,S15:pending:,SY:pending:")
-	eq(t, "reviewed", ids(itemsOf(t, blindGet(t, s, base+"&review_status=reviewed", reviewerA))), "S07")
-	eq(t, "pending", ids(itemsOf(t, blindGet(t, s, base+"&review_status=pending", reviewerA))), "S03,S15,SY")
-	d3 := itemsOf(t, blindGet(t, s, "/api/v1/queue?as_of_day=3&mode=blind", reviewerA))
-	eq(t, "day3", d3[0]["review_status"], "pending")
-	normal := itemsOf(t, blindGet(t, s, "/api/v1/queue?as_of_day=5&band=high,elevated,low&capacity=25", reviewerA))
-	seen := 0
-	for _, it := range normal {
-		switch it["player_id"] {
-		case "S07", "S03", "S15":
-			seen++
-			eq(t, it["player_id"].(string), it["review_status"].(string), "reviewed")
+		"A01:reviewed:no_concern,A03:pending:,B05:pending:,SY:pending:")
+	eq(t, "reviewed", ids(itemsOf(t, blindGet(t, s, base+"&review_status=reviewed", reviewerA))), "A01")
+	eq(t, "pending", ids(itemsOf(t, blindGet(t, s, base+"&review_status=pending", reviewerA))), "A03,B05,SY")
+	d7 := itemsOf(t, blindGet(t, s, "/api/v1/queue?as_of_day=7&mode=blind", reviewerA))
+	eq(t, "day 7", d7[0]["review_status"], "pending")
+	for day, want := range map[string]string{"14": "reviewed", "21": "pending"} {
+		normal := byID(itemsOf(t, blindGet(t, s, "/api/v1/queue?as_of_day="+day+allBands, reviewerA)))
+		for _, id := range []string{"A01", "A03", "B05"} {
+			eq(t, id+" at "+day, normal[id]["review_status"], want)
 		}
-	}
-	if seen != 3 {
-		t.Fatalf("normal queue showed %d of S07, S03, S15, want 3", seen)
 	}
 }
 
@@ -124,34 +140,30 @@ func TestBlindReviews_OwnOnly(t *testing.T) {
 	n := func(path, email string) int {
 		return len(blindGet(t, s, path, email)["items"].([]any))
 	}
-	const day = "?as_of_day=5"
+	const day = "?as_of_day=21"
 	for _, c := range []struct {
 		name, path, email string
 		want              int
 	}{
-		{"a blind S07", "S07/reviews" + day + "&mode=blind", reviewerA, 1},
-		{"b blind S07", "S07/reviews" + day + "&mode=blind", reviewerB, 0},
-		{"a blind S03", "S03/reviews" + day + "&mode=blind", reviewerA, 0},
-		{"a normal S03", "S03/reviews" + day, reviewerA, 1},
+		{"a blind A01", "A01/reviews" + day + "&mode=blind", reviewerA, 1},
+		{"b blind A01", "A01/reviews" + day + "&mode=blind", reviewerB, 0},
+		{"a blind A03", "A03/reviews" + day + "&mode=blind", reviewerA, 0},
+		{"a normal A03", "A03/reviews" + day, reviewerA, 1},
 	} {
 		if got := n("/api/v1/players/"+c.path, c.email); got != c.want {
 			t.Errorf("%s: %d items, want %d", c.name, got, c.want)
 		}
 	}
-	if got := n("/api/v1/players/S07/reviews?as_of_day=3&mode=blind", reviewerA); got != 0 {
-		t.Errorf("as_of_day=3: %d items, want 0", got)
-	}
-	if got := n("/api/v1/players/S07/reviews?as_of_day=4&mode=blind", reviewerA); got != 1 {
-		t.Errorf("as_of_day=4: %d items, want 1", got)
-	}
-	if rec, _ := send(t, s, http.MethodGet, "/api/v1/players/S07/reviews"+day+"&mode=x", "", reviewerA); rec.Code != 400 {
+	eq(t, "as_of_day=7", n("/api/v1/players/A01/reviews?as_of_day=7&mode=blind", reviewerA), 0)
+	eq(t, "as_of_day=14", n("/api/v1/players/A01/reviews?as_of_day=14&mode=blind", reviewerA), 1)
+	if rec, _ := send(t, s, http.MethodGet, "/api/v1/players/A01/reviews"+day+"&mode=x", "", reviewerA); rec.Code != 400 {
 		t.Errorf("bad mode code = %d", rec.Code)
 	}
 }
 
 func TestBlindQueue_NoSample(t *testing.T) {
 	s := serve(t, queueFixture())
-	body := blindGet(t, s, "/api/v1/queue?as_of_day=5&mode=blind", reviewerA)
+	body := blindGet(t, s, "/api/v1/queue?as_of_day=21&mode=blind", reviewerA)
 	if items, ok := body["items"].([]any); !ok || len(items) != 0 {
 		t.Fatalf("items = %v", body["items"])
 	}

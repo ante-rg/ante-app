@@ -1,39 +1,33 @@
 import { describe, expect, it } from 'vitest';
+import { formatDay } from '../format';
 import { type LeadPart, leadParts } from './lead';
 
 const md = (ps: LeadPart[]) => ps.map((p) => p.before + (p.bold ? `**${p.bold}**` : '') + p.after).join(' ');
+const parts = (high: number | null, rule: number | null) =>
+  md(leadParts(high, rule, 28, (d) => formatDay('2026-10-19', d)));
 
 describe('leadParts', () => {
   it('neither fired', () => {
-    expect(md(leadParts(null, null, 120, false))).toBe(
-      'Not in the high band yet on day 120. Move the replay forward to see when the model flags this player.',
+    expect(parts(null, null)).toBe(
+      'Not in the high band up to 16 Nov 2026. Choose a later week to see if the model flags this player.',
     );
-  });
-  it('drops the soft hint once the history has ended', () => {
-    expect(md(leadParts(null, null, 3, true))).toBe('Not in the high band yet on day 3.');
   });
   it('rule only', () => {
-    expect(md(leadParts(null, 97, 120, false))).toBe(
-      'Not in the high band yet on day 120. First fixed rule fired on **day 97**.',
-    );
+    expect(parts(null, 21)).toBe('Not in the high band up to 16 Nov 2026. First fixed rule fired on **9 Nov 2026**.');
   });
   it('model only', () => {
-    expect(md(leadParts(41, null, 120, false))).toBe('Model flagged high on **day 41**. No fixed rule has fired yet.');
+    expect(parts(0, null)).toBe('Model flagged high on **19 Oct 2026**. No fixed rule has fired before 16 Nov 2026.');
   });
   it('model earlier', () => {
-    expect(md(leadParts(41, 97, 120, false))).toBe(
-      'Model flagged high on **day 41**. First fixed rule fired on **day 97**. The model was **56 days earlier**.',
+    expect(parts(0, 21)).toBe(
+      'Model flagged high on **19 Oct 2026**. First fixed rule fired on **9 Nov 2026**. The model was **21 days earlier**.',
     );
-    expect(md(leadParts(41, 42, 120, false))).toContain('**1 day earlier**');
+    expect(parts(0, 7)).toContain('The model was **7 days earlier**.');
   });
   it('rule earlier', () => {
-    expect(md(leadParts(97, 41, 120, false))).toBe(
-      'Model flagged high on **day 97**. First fixed rule fired on **day 41**. The fixed rule was **56 days earlier**.',
-    );
+    expect(parts(21, 0)).toContain('The fixed rule was **21 days earlier**.');
   });
-  it('same day', () => {
-    expect(md(leadParts(41, 41, 120, false))).toBe(
-      'Model flagged high on **day 41**. First fixed rule fired on **day 41**. Both on the same day.',
-    );
+  it('same week', () => {
+    expect(parts(0, 0)).toContain('Both in the same week.');
   });
 });

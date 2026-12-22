@@ -38,7 +38,7 @@ make load MODEL=<version> DATABASE_URL='postgres://postgres:<password>@localhost
 
 The password is in the server's `.env` and never goes into the repository.
 
-Known limit: two datasets that share player IDs overwrite each other's activity, sessions and rule flags, so the inactive model's scores no longer match. `dummy-v0` (`S001`…) and the v4 baseline (`A00001`…) do not share IDs. Replacing a dataset cleanly is tracked in #25.
+The database holds one dataset at a time: loading a folder removes players that are not in it. Reviews and brand API keys stay. Once a review exists, loading a folder with another `day_zero` is refused.
 
 ## Server
 
@@ -64,6 +64,15 @@ docker compose ps                 # state of postgres, api, scorer, watchtower
 docker compose logs -f api        # API logs
 docker compose pull && docker compose up -d   # manual deploy of :latest
 ```
+
+Before you merge a change that brings migration 00006 (the weekly queue), the `reviews` table on the server must be empty:
+
+```
+cd ~/ante
+docker compose exec postgres psql -U postgres -tAc 'SELECT count(*) FROM reviews'
+```
+
+The migration stops if reviews exist, and then `api` does not start. In that case run the previous image: in `~/ante/docker-compose.yml` set the `api` image to `ghcr.io/ante-rg/ante-app:<previous commit SHA>` and run `docker compose up -d api`. The database is still at version 5, so the previous image works with it. Set the tag back to `:latest` when the reviews are dealt with.
 
 `deploy` only swaps images. A change to `deploy/docker-compose.yml` has to be copied to `~/ante/` by hand, followed by `docker compose up -d`. `.env` is created once on the server with `openssl rand -hex 24` for the database password and is never committed.
 

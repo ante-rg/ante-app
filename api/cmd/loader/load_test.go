@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,7 +16,7 @@ import (
 	"github.com/ante-rg/ante-app/api/internal/testdb"
 )
 
-var tables = []string{"operators", "players", "models", "daily_scores", "daily_activity", "sessions", "rule_flags", "review_sample", "daily_ranks"}
+var tables = []string{"operators", "players", "models", "weekly_scores", "daily_activity", "sessions", "rule_flags", "review_sample", "weekly_ranks"}
 
 func newPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
@@ -33,11 +34,16 @@ func newPool(t *testing.T) *pgxpool.Pool {
 
 func folder(t *testing.T, version string) (*artifacts.Folder, fakeartifacts.Dataset) {
 	t.Helper()
+	ds := fakeartifacts.Generate(1)
+	return writeFolder(t, version, ds), ds
+}
+
+func writeFolder(t *testing.T, version string, ds fakeartifacts.Dataset) *artifacts.Folder {
+	t.Helper()
 	dir := filepath.Join(t.TempDir(), version)
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	ds := fakeartifacts.Generate(1)
 	if err := fakeartifacts.Write(dir, ds, fakeartifacts.SyntheticCard(version, ds)); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +51,24 @@ func folder(t *testing.T, version string) (*artifacts.Folder, fakeartifacts.Data
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f, ds
+	return f
+}
+
+func addReview(t *testing.T, pool *pgxpool.Pool, playerID string) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), `INSERT INTO reviews (player_id, as_of_day, outcome, reviewer, blind, model_version)
+		VALUES ($1, 7, 'no_concern', 'reviewer@example.com', false, 'dummy-v0')`, playerID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func reviewCount(t *testing.T, pool *pgxpool.Pool) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM reviews`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func counts(t *testing.T, pool *pgxpool.Pool) map[string]int64 {
@@ -93,7 +116,7 @@ func TestLoad_DummyV0(t *testing.T) {
 	f, ds := folder(t, "dummy-v0")
 	n := mustLoad(t, pool, f)
 	want := map[string]int64{
-		"players": int64(len(ds.Players)), "daily_scores": int64(len(ds.Scores)),
+		"players": int64(len(ds.Players)), "weekly_scores": int64(len(ds.Scores)), "weekly_ranks": int64(len(ds.Scores)),
 		"daily_activity": int64(len(ds.Activity)), "sessions": int64(len(ds.Sessions)),
 		"rule_flags": int64(len(ds.RuleFlags)), "review_sample": int64(len(ds.Sample)),
 		"operators": 5, "models": 1,
@@ -110,27 +133,13 @@ func TestLoad_DummyV0(t *testing.T) {
 	if a := activeVersions(t, pool); len(a) != 1 || a[0] != "dummy-v0" {
 		t.Errorf("active = %v", a)
 	}
-	var wantRanks, maxDay int64
-	if err := pool.QueryRow(context.Background(), `SELECT count(*), max(last_day) FROM players`).Scan(&wantRanks, &maxDay); err != nil {
-		t.Fatal(err)
-	}
-	wantRanks *= maxDay + 1
-	var gotRanks int64
-	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM daily_ranks`).Scan(&gotRanks); err != nil {
-		t.Fatal(err)
-	}
-	if gotRanks != wantRanks || n["daily_ranks"] != wantRanks {
-		t.Errorf("daily_ranks: table %d, returned %d, want %d", gotRanks, n["daily_ranks"], wantRanks)
-	}
-	var high, elevated, low, ranked int64
-	if err := pool.QueryRow(context.Background(), `SELECT
-		count(*) FILTER (WHERE band = 'high'), count(*) FILTER (WHERE band = 'elevated'),
-		count(*) FILTER (WHERE band = 'low'), count(rank)
-		FROM daily_ranks WHERE day = 120`).Scan(&high, &elevated, &low, &ranked); err != nil {
-		t.Fatal(err)
-	}
-	if high != 10 || elevated != 10 || low != ranked-20 {
-		t.Errorf("day 120 bands = %d/%d/%d of %d ranked, want 10/10/%d", high, elevated, low, ranked, ranked-20)
+	var wrong int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM (
+		SELECT FROM weekly_ranks GROUP BY operator_code, day
+		HAVING count(*) FILTER (WHERE band = 'high') <> least(ceil(count(*) * 0.05), count(*) FILTER (WHERE score > 0))
+		    OR count(*) FILTER (WHERE band <> 'low') <> least(ceil(count(*) * 0.2), count(*) FILTER (WHERE score > 0))
+		    OR max(rank) <> count(*) OR min(queue_size) <> count(*) OR max(queue_size) <> count(*)) w`).Scan(&wrong); err != nil || wrong != 0 {
+		t.Errorf("brand weeks with wrong ranks or bands: %d, err=%v", wrong, err)
 	}
 	var bad int
 	if err := pool.QueryRow(context.Background(),
@@ -166,7 +175,7 @@ func TestLoad_SecondVersion(t *testing.T) {
 		t.Fatalf("active = %v", a)
 	}
 	var n0, n1 int64
-	q := `SELECT count(*) FROM daily_scores WHERE model_version = $1`
+	q := `SELECT count(*) FROM weekly_scores WHERE model_version = $1`
 	if err := pool.QueryRow(context.Background(), q, "dummy-v0").Scan(&n0); err != nil {
 		t.Fatal(err)
 	}
@@ -175,6 +184,105 @@ func TestLoad_SecondVersion(t *testing.T) {
 	}
 	if n0 == 0 || n0 != n1 {
 		t.Errorf("dummy-v0 scores %d, dummy-v1 scores %d", n0, n1)
+	}
+}
+
+func TestLoad_ReplacesOtherDataset(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	a, dsA := folder(t, "dummy-v0")
+	mustLoad(t, pool, a)
+	addReview(t, pool, dsA.Players[0].ID)
+
+	ds := fakeartifacts.Generate(1)
+	other := func(id *string) { *id = "T" + (*id)[1:] }
+	for i := range ds.Players {
+		other(&ds.Players[i].ID)
+	}
+	for i := range ds.Scores {
+		other(&ds.Scores[i].PlayerID)
+	}
+	for i := range ds.Activity {
+		other(&ds.Activity[i].PlayerID)
+	}
+	for i := range ds.Sessions {
+		other(&ds.Sessions[i].PlayerID)
+	}
+	for i := range ds.RuleFlags {
+		other(&ds.RuleFlags[i].PlayerID)
+	}
+	for i := range ds.Sample {
+		other(&ds.Sample[i].PlayerID)
+	}
+	mustLoad(t, pool, writeFolder(t, "dummy-v1", ds))
+
+	got := counts(t, pool)
+	if want := int64(len(ds.Players)); got["players"] != want {
+		t.Errorf("players = %d, want %d", got["players"], want)
+	}
+	var old int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM players WHERE player_id LIKE 'S%'`).Scan(&old); err != nil || old != 0 {
+		t.Errorf("players of A = %d, err=%v", old, err)
+	}
+	if n := reviewCount(t, pool); n != 1 {
+		t.Errorf("reviews = %d, want 1", n)
+	}
+}
+
+func otherDayZero(t *testing.T) *artifacts.Folder {
+	t.Helper()
+	ds := fakeartifacts.Generate(1)
+	ds.DayZero = "2024-01-08"
+	return writeFolder(t, "dummy-v1", ds)
+}
+
+func TestLoad_RefusesOtherDayZeroWithReviews(t *testing.T) {
+	pool := newPool(t)
+	a, _ := folder(t, "dummy-v0")
+	mustLoad(t, pool, a)
+	addReview(t, pool, "not-in-the-folder")
+	before := counts(t, pool)
+
+	_, err := load(context.Background(), pool, otherDayZero(t))
+	if !errors.Is(err, errDayZeroChanged) {
+		t.Fatalf("err = %v, want errDayZeroChanged", err)
+	}
+	after := counts(t, pool)
+	for _, tb := range tables {
+		if before[tb] != after[tb] {
+			t.Errorf("%s: %d before, %d after", tb, before[tb], after[tb])
+		}
+	}
+	if v := activeVersions(t, pool); len(v) != 1 || v[0] != "dummy-v0" {
+		t.Errorf("active = %v", v)
+	}
+	if n := reviewCount(t, pool); n != 1 {
+		t.Errorf("reviews = %d, want 1", n)
+	}
+}
+
+func TestLoad_SameDayZeroKeepsReviews(t *testing.T) {
+	pool := newPool(t)
+	a, ds := folder(t, "dummy-v0")
+	mustLoad(t, pool, a)
+	addReview(t, pool, ds.Players[0].ID)
+	b, _ := folder(t, "dummy-v1")
+	mustLoad(t, pool, b)
+	if v := activeVersions(t, pool); len(v) != 1 || v[0] != "dummy-v1" {
+		t.Errorf("active = %v", v)
+	}
+	if n := reviewCount(t, pool); n != 1 {
+		t.Errorf("reviews = %d, want 1", n)
+	}
+}
+
+func TestLoad_OtherDayZeroWithoutReviews(t *testing.T) {
+	pool := newPool(t)
+	a, _ := folder(t, "dummy-v0")
+	mustLoad(t, pool, a)
+	mustLoad(t, pool, otherDayZero(t))
+	if v := activeVersions(t, pool); len(v) != 1 || v[0] != "dummy-v1" {
+		t.Errorf("active = %v", v)
 	}
 }
 

@@ -11,58 +11,44 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const getMaxRankDay = `-- name: GetMaxRankDay :one
-SELECT (max(day) IS NOT NULL)::bool AS has_ranks, coalesce(max(day), 0)::int AS max_day FROM daily_ranks WHERE model_version = $1
-`
-
-type GetMaxRankDayRow struct {
-	HasRanks bool
-	MaxDay   int32
-}
-
-func (q *Queries) GetMaxRankDay(ctx context.Context, modelVersion string) (GetMaxRankDayRow, error) {
-	row := q.db.QueryRow(ctx, getMaxRankDay, modelVersion)
-	var i GetMaxRankDayRow
-	err := row.Scan(&i.HasRanks, &i.MaxDay)
-	return i, err
-}
-
 const getPlayerCase = `-- name: GetPlayerCase :one
-SELECT p.player_id, p.operator_code, p.last_day, r.score, r.rank, r.band,
-       (SELECT count(x.rank) FROM daily_ranks x WHERE x.model_version = r.model_version AND x.day = r.day)::int AS rank_of,
-       (SELECT s.reasons FROM daily_scores s
-         WHERE s.model_version = r.model_version AND s.player_id = p.player_id
-           AND s.day = least(r.day, p.last_day))::jsonb AS reasons,
-       coalesce((SELECT min(h.day) FROM daily_ranks h
-         WHERE h.model_version = r.model_version AND h.player_id = p.player_id AND h.band = 'high'
-           AND h.day <= least(r.day, p.last_day)), -1)::int AS first_high_day,
+SELECT p.player_id, p.operator_code, p.first_day,
+       coalesce((SELECT max(a.day) FROM daily_activity a
+         WHERE a.player_id = p.player_id AND a.day < $1), -1)::int AS last_active_day,
+       r.score, r.rank, r.queue_size, r.band,
+       (SELECT s.reasons FROM weekly_scores s
+         WHERE s.model_version = r.model_version AND s.player_id = r.player_id AND s.day = r.day)::jsonb AS reasons,
+       coalesce((SELECT min(h.day) FROM weekly_ranks h
+         WHERE h.model_version = $2 AND h.player_id = p.player_id AND h.band = 'high'
+           AND h.day <= $1), -1)::int AS first_high_day,
        coalesce((SELECT min(f.day) FROM rule_flags f
-         WHERE f.player_id = p.player_id AND f.day <= least(r.day, p.last_day)), -1)::int AS first_rule_flag_day,
+         WHERE f.player_id = p.player_id AND f.day <= $1), -1)::int AS first_rule_flag_day,
        (SELECT count(*) FROM sessions s
-         WHERE s.player_id = p.player_id AND s.start_day <= least(r.day, p.last_day))::int AS sessions_to_date,
+         WHERE s.player_id = p.player_id AND s.day < $1)::int AS sessions_to_date,
        (SELECT coalesce(sum(s.deposits_n), 0) FROM sessions s
-         WHERE s.player_id = p.player_id AND s.start_day <= least(r.day, p.last_day))::int AS deposits_to_date,
+         WHERE s.player_id = p.player_id AND s.day < $1)::int AS deposits_to_date,
        (SELECT coalesce(sum(s.deposits_eur), 0) FROM sessions s
-         WHERE s.player_id = p.player_id AND s.start_day <= least(r.day, p.last_day))::float8 AS deposits_eur_to_date
-FROM daily_ranks r
-JOIN players p ON p.player_id = r.player_id
-WHERE r.model_version = $1 AND r.day = $2 AND r.player_id = $3
+         WHERE s.player_id = p.player_id AND s.day < $1)::float8 AS deposits_eur_to_date
+FROM players p
+LEFT JOIN weekly_ranks r ON r.model_version = $2 AND r.player_id = p.player_id AND r.day = $1
+WHERE p.player_id = $3 AND p.first_day < $1
 `
 
 type GetPlayerCaseParams struct {
-	ModelVersion string
 	Day          int32
+	ModelVersion string
 	PlayerID     string
 }
 
 type GetPlayerCaseRow struct {
 	PlayerID          string
 	OperatorCode      string
-	LastDay           int32
+	FirstDay          int32
+	LastActiveDay     int32
 	Score             pgtype.Float4
 	Rank              pgtype.Int4
-	Band              string
-	RankOf            int32
+	QueueSize         pgtype.Int4
+	Band              pgtype.Text
 	Reasons           []byte
 	FirstHighDay      int32
 	FirstRuleFlagDay  int32
@@ -72,16 +58,17 @@ type GetPlayerCaseRow struct {
 }
 
 func (q *Queries) GetPlayerCase(ctx context.Context, arg GetPlayerCaseParams) (GetPlayerCaseRow, error) {
-	row := q.db.QueryRow(ctx, getPlayerCase, arg.ModelVersion, arg.Day, arg.PlayerID)
+	row := q.db.QueryRow(ctx, getPlayerCase, arg.Day, arg.ModelVersion, arg.PlayerID)
 	var i GetPlayerCaseRow
 	err := row.Scan(
 		&i.PlayerID,
 		&i.OperatorCode,
-		&i.LastDay,
+		&i.FirstDay,
+		&i.LastActiveDay,
 		&i.Score,
 		&i.Rank,
+		&i.QueueSize,
 		&i.Band,
-		&i.RankOf,
 		&i.Reasons,
 		&i.FirstHighDay,
 		&i.FirstRuleFlagDay,
@@ -92,15 +79,38 @@ func (q *Queries) GetPlayerCase(ctx context.Context, arg GetPlayerCaseParams) (G
 	return i, err
 }
 
+const getRankRange = `-- name: GetRankRange :one
+SELECT (max(day) IS NOT NULL)::bool AS has_ranks,
+       coalesce(min(day), 0)::int AS min_day,
+       coalesce(max(day), 0)::int AS max_day
+FROM weekly_ranks WHERE model_version = $1
+`
+
+type GetRankRangeRow struct {
+	HasRanks bool
+	MinDay   int32
+	MaxDay   int32
+}
+
+func (q *Queries) GetRankRange(ctx context.Context, modelVersion string) (GetRankRangeRow, error) {
+	row := q.db.QueryRow(ctx, getRankRange, modelVersion)
+	var i GetRankRangeRow
+	err := row.Scan(&i.HasRanks, &i.MinDay, &i.MaxDay)
+	return i, err
+}
+
 const listBlindQueue = `-- name: ListBlindQueue :many
-SELECT s.player_id, p.operator_code, p.last_day, lr.outcome AS last_outcome
+SELECT s.player_id, p.operator_code, p.first_day,
+       coalesce((SELECT max(a.day) FROM daily_activity a
+         WHERE a.player_id = p.player_id AND a.day < $1), -1)::int AS last_active_day,
+       lr.outcome AS last_outcome
 FROM review_sample s
 JOIN players p ON p.player_id = s.player_id
 LEFT JOIN reviews lr ON lr.id = (
   SELECT v.id FROM reviews v
-  WHERE v.player_id = s.player_id AND v.blind AND v.reviewer = $1 AND v.as_of_day <= $2
+  WHERE v.player_id = s.player_id AND v.blind AND v.reviewer = $2 AND v.as_of_day <= $1
   ORDER BY v.id DESC LIMIT 1)
-WHERE s.model_version = $3
+WHERE s.model_version = $3 AND p.first_day < $1
   AND ($4::text IS NULL OR p.operator_code = $4::text)
   AND ($5::text IS NULL
        OR ($5::text = 'pending' AND lr.id IS NULL)
@@ -109,24 +119,25 @@ ORDER BY s.position
 `
 
 type ListBlindQueueParams struct {
-	Reviewer     string
 	Day          int32
+	Reviewer     string
 	ModelVersion string
 	Operator     pgtype.Text
 	ReviewStatus pgtype.Text
 }
 
 type ListBlindQueueRow struct {
-	PlayerID     string
-	OperatorCode string
-	LastDay      int32
-	LastOutcome  pgtype.Text
+	PlayerID      string
+	OperatorCode  string
+	FirstDay      int32
+	LastActiveDay int32
+	LastOutcome   pgtype.Text
 }
 
 func (q *Queries) ListBlindQueue(ctx context.Context, arg ListBlindQueueParams) ([]ListBlindQueueRow, error) {
 	rows, err := q.db.Query(ctx, listBlindQueue,
-		arg.Reviewer,
 		arg.Day,
+		arg.Reviewer,
 		arg.ModelVersion,
 		arg.Operator,
 		arg.ReviewStatus,
@@ -141,7 +152,8 @@ func (q *Queries) ListBlindQueue(ctx context.Context, arg ListBlindQueueParams) 
 		if err := rows.Scan(
 			&i.PlayerID,
 			&i.OperatorCode,
-			&i.LastDay,
+			&i.FirstDay,
+			&i.LastActiveDay,
 			&i.LastOutcome,
 		); err != nil {
 			return nil, err
@@ -160,14 +172,12 @@ SELECT o.code AS operator_code,
        (count(*) FILTER (WHERE r.band = 'high'))::int AS high,
        (count(*) FILTER (WHERE r.band = 'elevated'))::int AS elevated,
        (count(*) FILTER (WHERE r.band = 'low'))::int AS low,
-       (count(*) FILTER (WHERE r.band = 'insufficient_data'))::int AS insufficient_data,
        (count(*) FILTER (WHERE r.band IN ('high', 'elevated') AND EXISTS (
-            SELECT 1 FROM rule_flags f WHERE f.player_id = r.player_id AND f.day <= least($1::int, p.last_day))))::int AS flagged_by_rules_too,
+            SELECT 1 FROM rule_flags f WHERE f.player_id = r.player_id AND f.day <= $1::int)))::int AS flagged_by_rules_too,
        (count(*) FILTER (WHERE r.player_id IS NOT NULL AND EXISTS (
-            SELECT 1 FROM reviews v WHERE v.player_id = r.player_id AND v.as_of_day <= $1::int)))::int AS reviewed
+            SELECT 1 FROM reviews v WHERE v.player_id = r.player_id AND v.as_of_day = $1::int)))::int AS reviewed
 FROM operators o
-LEFT JOIN players p ON p.operator_code = o.code
-LEFT JOIN daily_ranks r ON r.model_version = $2 AND r.day = $1 AND r.player_id = p.player_id
+LEFT JOIN weekly_ranks r ON r.model_version = $2 AND r.day = $1 AND r.operator_code = o.code
 GROUP BY o.code
 ORDER BY o.code
 `
@@ -183,7 +193,6 @@ type ListOperatorSummariesRow struct {
 	High              int32
 	Elevated          int32
 	Low               int32
-	InsufficientData  int32
 	FlaggedByRulesToo int32
 	Reviewed          int32
 }
@@ -203,7 +212,6 @@ func (q *Queries) ListOperatorSummaries(ctx context.Context, arg ListOperatorSum
 			&i.High,
 			&i.Elevated,
 			&i.Low,
-			&i.InsufficientData,
 			&i.FlaggedByRulesToo,
 			&i.Reviewed,
 		); err != nil {
@@ -226,8 +234,8 @@ ORDER BY min(f.day), f.rule_id
 `
 
 type ListPlayerRuleFlagsParams struct {
-	PlayerID     string
-	EffectiveDay int32
+	PlayerID string
+	Day      int32
 }
 
 type ListPlayerRuleFlagsRow struct {
@@ -237,7 +245,7 @@ type ListPlayerRuleFlagsRow struct {
 }
 
 func (q *Queries) ListPlayerRuleFlags(ctx context.Context, arg ListPlayerRuleFlagsParams) ([]ListPlayerRuleFlagsRow, error) {
-	rows, err := q.db.Query(ctx, listPlayerRuleFlags, arg.PlayerID, arg.EffectiveDay)
+	rows, err := q.db.Query(ctx, listPlayerRuleFlags, arg.PlayerID, arg.Day)
 	if err != nil {
 		return nil, err
 	}
@@ -257,22 +265,24 @@ func (q *Queries) ListPlayerRuleFlags(ctx context.Context, arg ListPlayerRuleFla
 }
 
 const listQueue = `-- name: ListQueue :many
-SELECT r.player_id, p.operator_code, p.last_day, r.rank, r.score, r.band,
-       (SELECT s.reasons FROM daily_scores s
-         WHERE s.model_version = r.model_version AND s.player_id = r.player_id
-           AND s.day = least(r.day, p.last_day))::jsonb AS reasons,
+SELECT r.player_id, p.operator_code, p.first_day,
+       coalesce((SELECT max(a.day) FROM daily_activity a
+         WHERE a.player_id = p.player_id AND a.day < $1), -1)::int AS last_active_day,
+       r.rank, r.queue_size, r.score, r.band,
+       (SELECT s.reasons FROM weekly_scores s
+         WHERE s.model_version = r.model_version AND s.player_id = r.player_id AND s.day = r.day)::jsonb AS reasons,
        EXISTS (SELECT 1 FROM rule_flags f
-                WHERE f.player_id = r.player_id AND f.day <= least(r.day, p.last_day)) AS flagged,
-       to_jsonb(ARRAY(SELECT s.score FROM generate_series(least(r.day, p.last_day) - 29, least(r.day, p.last_day)) AS d
-                      LEFT JOIN daily_scores s ON s.model_version = r.model_version
-                                              AND s.player_id = r.player_id AND s.day = d
+                WHERE f.player_id = r.player_id AND f.day <= r.day) AS flagged,
+       to_jsonb(ARRAY(SELECT s.score FROM generate_series(r.day - 77, r.day, 7) AS d
+                      LEFT JOIN weekly_scores s ON s.model_version = r.model_version
+                                               AND s.player_id = r.player_id AND s.day = d
                       ORDER BY d))::jsonb AS trend,
        lr.outcome AS last_outcome
-FROM daily_ranks r
+FROM weekly_ranks r
 JOIN players p ON p.player_id = r.player_id
 LEFT JOIN reviews lr ON lr.id = (
   SELECT v.id FROM reviews v
-  WHERE v.player_id = r.player_id AND v.as_of_day <= $1
+  WHERE v.player_id = r.player_id AND v.as_of_day = $1
   ORDER BY v.id DESC LIMIT 1)
 WHERE r.model_version = $2 AND r.day = $1
   AND r.band = ANY($3::text[])
@@ -280,8 +290,7 @@ WHERE r.model_version = $2 AND r.day = $1
   AND ($5::text IS NULL
        OR ($5::text = 'pending' AND lr.id IS NULL)
        OR ($5::text = 'reviewed' AND lr.id IS NOT NULL))
-ORDER BY r.rank NULLS LAST, r.player_id
-LIMIT $6
+ORDER BY r.rank::float8 / r.queue_size, r.operator_code, r.rank
 `
 
 type ListQueueParams struct {
@@ -290,20 +299,21 @@ type ListQueueParams struct {
 	Bands        []string
 	Operator     pgtype.Text
 	ReviewStatus pgtype.Text
-	RowLimit     int32
 }
 
 type ListQueueRow struct {
-	PlayerID     string
-	OperatorCode string
-	LastDay      int32
-	Rank         pgtype.Int4
-	Score        pgtype.Float4
-	Band         string
-	Reasons      []byte
-	Flagged      bool
-	Trend        []byte
-	LastOutcome  pgtype.Text
+	PlayerID      string
+	OperatorCode  string
+	FirstDay      int32
+	LastActiveDay int32
+	Rank          int32
+	QueueSize     int32
+	Score         float32
+	Band          string
+	Reasons       []byte
+	Flagged       bool
+	Trend         []byte
+	LastOutcome   pgtype.Text
 }
 
 func (q *Queries) ListQueue(ctx context.Context, arg ListQueueParams) ([]ListQueueRow, error) {
@@ -313,7 +323,6 @@ func (q *Queries) ListQueue(ctx context.Context, arg ListQueueParams) ([]ListQue
 		arg.Bands,
 		arg.Operator,
 		arg.ReviewStatus,
-		arg.RowLimit,
 	)
 	if err != nil {
 		return nil, err
@@ -325,8 +334,10 @@ func (q *Queries) ListQueue(ctx context.Context, arg ListQueueParams) ([]ListQue
 		if err := rows.Scan(
 			&i.PlayerID,
 			&i.OperatorCode,
-			&i.LastDay,
+			&i.FirstDay,
+			&i.LastActiveDay,
 			&i.Rank,
+			&i.QueueSize,
 			&i.Score,
 			&i.Band,
 			&i.Reasons,
@@ -348,13 +359,13 @@ const listTimelineDays = `-- name: ListTimelineDays :many
 SELECT a.day, a.deposits_n, a.deposits_eur, a.sessions_n, a.play_minutes, a.net_result_eur,
        a.chase_sessions_n, a.night_sessions_n, a.end_balance_eur
 FROM daily_activity a
-WHERE a.player_id = $1 AND a.day <= $2
+WHERE a.player_id = $1 AND a.day < $2
 ORDER BY a.day
 `
 
 type ListTimelineDaysParams struct {
-	PlayerID     string
-	EffectiveDay int32
+	PlayerID string
+	Day      int32
 }
 
 type ListTimelineDaysRow struct {
@@ -370,7 +381,7 @@ type ListTimelineDaysRow struct {
 }
 
 func (q *Queries) ListTimelineDays(ctx context.Context, arg ListTimelineDaysParams) ([]ListTimelineDaysRow, error) {
-	rows, err := q.db.Query(ctx, listTimelineDays, arg.PlayerID, arg.EffectiveDay)
+	rows, err := q.db.Query(ctx, listTimelineDays, arg.PlayerID, arg.Day)
 	if err != nil {
 		return nil, err
 	}
@@ -400,26 +411,26 @@ func (q *Queries) ListTimelineDays(ctx context.Context, arg ListTimelineDaysPara
 }
 
 const listTimelineScores = `-- name: ListTimelineScores :many
-SELECT g.day::int AS day, r.score, r.band
-FROM generate_series(0, $1::int) AS g(day)
-LEFT JOIN daily_ranks r ON r.model_version = $2 AND r.player_id = $3 AND r.day = g.day
-ORDER BY g.day
+SELECT r.day, r.score, r.band
+FROM weekly_ranks r
+WHERE r.model_version = $1 AND r.player_id = $2 AND r.day <= $3
+ORDER BY r.day
 `
 
 type ListTimelineScoresParams struct {
-	EffectiveDay int32
 	ModelVersion string
 	PlayerID     string
+	Day          int32
 }
 
 type ListTimelineScoresRow struct {
 	Day   int32
-	Score pgtype.Float4
-	Band  pgtype.Text
+	Score float32
+	Band  string
 }
 
 func (q *Queries) ListTimelineScores(ctx context.Context, arg ListTimelineScoresParams) ([]ListTimelineScoresRow, error) {
-	rows, err := q.db.Query(ctx, listTimelineScores, arg.EffectiveDay, arg.ModelVersion, arg.PlayerID)
+	rows, err := q.db.Query(ctx, listTimelineScores, arg.ModelVersion, arg.PlayerID, arg.Day)
 	if err != nil {
 		return nil, err
 	}
@@ -442,14 +453,13 @@ const queueCounts = `-- name: QueueCounts :one
 SELECT (count(*) FILTER (WHERE r.band = 'high'))::int AS high,
        (count(*) FILTER (WHERE r.band = 'elevated'))::int AS elevated,
        (count(*) FILTER (WHERE r.band = 'low'))::int AS low,
-       (count(*) FILTER (WHERE r.band = 'insufficient_data'))::int AS insufficient_data,
-       (count(*) FILTER (WHERE r.band = 'high' AND r.day > 0 AND NOT EXISTS (
-            SELECT 1 FROM daily_ranks q
-             WHERE q.model_version = r.model_version AND q.day = r.day - 1
+       (count(*) FILTER (WHERE r.band = 'high' AND NOT EXISTS (
+            SELECT 1 FROM weekly_ranks q
+             WHERE q.model_version = r.model_version AND q.day = r.day - 7
                AND q.player_id = r.player_id AND q.band = 'high')))::int AS new_high,
        (count(*) FILTER (WHERE r.band IN ('high', 'elevated') AND NOT EXISTS (
-            SELECT 1 FROM reviews v WHERE v.player_id = r.player_id AND v.as_of_day <= $1)))::int AS pending_review
-FROM daily_ranks r
+            SELECT 1 FROM reviews v WHERE v.player_id = r.player_id AND v.as_of_day = $1)))::int AS pending_review
+FROM weekly_ranks r
 WHERE r.model_version = $2 AND r.day = $1
 `
 
@@ -459,12 +469,11 @@ type QueueCountsParams struct {
 }
 
 type QueueCountsRow struct {
-	High             int32
-	Elevated         int32
-	Low              int32
-	InsufficientData int32
-	NewHigh          int32
-	PendingReview    int32
+	High          int32
+	Elevated      int32
+	Low           int32
+	NewHigh       int32
+	PendingReview int32
 }
 
 func (q *Queries) QueueCounts(ctx context.Context, arg QueueCountsParams) (QueueCountsRow, error) {
@@ -474,7 +483,6 @@ func (q *Queries) QueueCounts(ctx context.Context, arg QueueCountsParams) (Queue
 		&i.High,
 		&i.Elevated,
 		&i.Low,
-		&i.InsufficientData,
 		&i.NewHigh,
 		&i.PendingReview,
 	)

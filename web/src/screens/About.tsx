@@ -20,7 +20,7 @@ function Metrics({ card }: { card: ModelCard }) {
   return (
     <>
       <p>
-        Both methods review {card.default_capacity} players at each assessment point. Early recall is the share of
+        Both methods review the same number of players at each assessment point. Early recall is the share of
         harm-related events whose player was flagged at least the window ahead; lead time is how many days earlier the
         flag came.
       </p>

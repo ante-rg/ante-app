@@ -27,7 +27,6 @@ const card: ModelCard = {
   data_protection: 'Protection text',
   ethical_risks: 'Risk text',
   limits: ['Limit one', 'Limit two'],
-  default_capacity: 10,
   metrics: [
     m(7, 'all', 'model', 0.424, 12),
     m(7, 'all', 'rules', 0.3, 1),
@@ -39,7 +38,7 @@ const card: ModelCard = {
 const api = (q: { status: number; body: unknown } = { status: 200, body: card }) =>
   mockApi({ '/api/v1/replay': { status: 200, body: replayBody }, '/api/v1/model': q });
 
-const load = async (c: Partial<ModelCard> = {}, url = '/about?day=7') => {
+const load = async (c: Partial<ModelCard> = {}, url = '/about') => {
   api({ status: 200, body: { ...card, ...c } });
   renderApp(url);
   await screen.findByText('Model test-v0');
@@ -71,7 +70,7 @@ describe('AboutScreen', () => {
       expect(screen.getByText(t)).toBeInTheDocument();
     expect(
       screen.getByText(
-        'Both methods review 10 players at each assessment point. Early recall is the share of harm-related events whose player was flagged at least the window ahead; lead time is how many days earlier the flag came.',
+        'Both methods review the same number of players at each assessment point. Early recall is the share of harm-related events whose player was flagged at least the window ahead; lead time is how many days earlier the flag came.',
       ),
     ).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/2031/);
@@ -159,19 +158,21 @@ describe('AboutScreen', () => {
 
   it('shows a generic error on 500', async () => {
     api({ status: 500, body: { code: 'internal', message: 'x' } });
-    renderApp('/about?day=7');
+    renderApp('/about');
     expect(await screen.findByRole('alert')).toHaveTextContent("Can't load the model card.");
   });
 
   it('shows the API message for no_model_card', async () => {
     const message = 'The active model has no card in the current format. Load its artifacts again.';
     api({ status: 404, body: { code: 'no_model_card', message } });
-    renderApp('/about?day=7');
+    renderApp('/about');
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
   });
 
   it('keeps blind mode in the nav links', async () => {
-    await load({}, '/about?day=5&mode=blind');
-    expect(screen.getByRole('link', { name: 'Review queue' }).getAttribute('href')).toContain('day=5&mode=blind');
+    await load({}, '/about?mode=blind');
+    expect(screen.getByRole('link', { name: 'Review queue' }).getAttribute('href')).toContain(
+      'week=2024-03-25&mode=blind',
+    );
   });
 });

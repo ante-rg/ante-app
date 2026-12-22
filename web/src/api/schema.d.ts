@@ -30,7 +30,7 @@ export interface paths {
         };
         /**
          * Review queue as of a replay day
-         * @description Normal mode: players ranked by score, filtered by band and operator.
+         * @description Normal mode: the week's queue, ranked inside each brand, filtered by band and operator. Ordered by rank / rank_of.
          *     Blind mode: the fixed review sample in position order; score, band, rank, source and reasons are omitted.
          */
         get: operations["getQueue"];
@@ -66,7 +66,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Daily activity from day 0 up to as_of_day */
+        /** Daily activity before as_of_day */
         get: operations["getPlayerTimeline"];
         put?: never;
         post?: never;
@@ -83,7 +83,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Sessions up to as_of_day, newest first */
+        /** Sessions before as_of_day, newest first */
         get: operations["listPlayerSessions"];
         put?: never;
         post?: never;
@@ -163,7 +163,7 @@ export interface paths {
         /**
          * Submit a batch of events for one player and get the current score
          * @description Idempotent per (operator, player_id, event_order): repeated events are counted as duplicates and ignored.
-         *     The band is derived from the score cut-offs of the latest replay ranking.
+         *     The band is derived from the score cut-offs of the key's brand in the default replay week; no band when the score is null. A score of 0 is always low.
          *     The brand comes from the API key; a key can write only its own brand's players. If the scorer fails or does not answer within 5 seconds, the events stay stored and the answer is 503 with score null.
          */
         post: operations["ingestEvents"];
@@ -197,7 +197,7 @@ export interface components {
         /** @example P3 */
         OperatorCode: string;
         /** @enum {string} */
-        Band: "high" | "elevated" | "low" | "insufficient_data";
+        Band: "high" | "elevated" | "low";
         /** @enum {string} */
         Outcome: "intervention_needed" | "no_concern" | "not_enough_data";
         Reason: {
@@ -215,15 +215,19 @@ export interface components {
             model_version: string;
             dataset_version: string | null;
             feature_set_version: string | null;
-            /** @description Review capacity in use: the request's capacity on the queue, the default elsewhere */
-            capacity: number;
         };
         Replay: {
-            /** @example 0 */
+            /**
+             * Format: date
+             * @description The Monday that is day 0
+             * @example 2024-01-01
+             */
+            day_zero: string;
+            /** @example 7 */
             min_day: number;
-            /** @example 771 */
+            /** @example 770 */
             max_day: number;
-            /** @example 120 */
+            /** @example 119 */
             default_day: number;
             /** @example v0.3.0 */
             model_version: string;
@@ -232,22 +236,27 @@ export interface components {
         QueueItem: {
             player_id: string;
             operator_code: components["schemas"]["OperatorCode"];
-            /** @description min(as_of_day, last_day) */
-            effective_day: number;
-            history_ended_on_day?: number | null;
+            /** @description Last day with activity before as_of_day */
+            last_active_day?: number | null;
+            /** @description as_of_day minus the player's first day */
             days_observed: number;
-            /** @description Omitted in blind mode */
+            /** @description Rank inside the brand. Omitted in blind mode */
             rank?: number;
+            /** @description Players in the brand's queue that week. Omitted in blind mode */
+            rank_of?: number;
             /** @description Omitted in blind mode */
             score?: number | null;
             band?: components["schemas"]["Band"];
-            /** @description Score on each of the last 30 days, oldest first. Omitted in blind mode. */
-            score_trend_30d?: (number | null)[];
+            /** @description Score in each of the last 12 weeks, oldest first; null for a week outside the queue. Omitted in blind mode. */
+            score_trend?: (number | null)[];
             /** @description Text of the top reason. Omitted in blind mode. */
             main_reason?: string;
             /** @description Omitted in blind mode */
             flagged_by_rules?: boolean;
-            /** @enum {string} */
+            /**
+             * @description Reviewed means a review saved for this week. In blind mode: a blind review by the caller for this or an earlier week.
+             * @enum {string}
+             */
             review_status: "pending" | "reviewed";
             last_outcome?: components["schemas"]["Outcome"] | null;
         };
@@ -260,9 +269,8 @@ export interface components {
                 high?: number;
                 elevated?: number;
                 low?: number;
-                insufficient_data?: number;
                 pending_review?: number;
-                new_high_since_previous_day?: number;
+                new_high_since_previous_week?: number;
             };
             items: components["schemas"]["QueueItem"][];
             meta: components["schemas"]["Meta"];
@@ -271,21 +279,22 @@ export interface components {
             player_id: string;
             operator_code: components["schemas"]["OperatorCode"];
             as_of_day: number;
-            effective_day: number;
-            history_ended_on_day?: number | null;
+            /** @description Last day with activity before as_of_day */
+            last_active_day?: number | null;
+            /** @description as_of_day minus the player's first day */
             days_observed: number;
             sessions_to_date: number;
             deposits_to_date: number;
             /** Format: double */
             deposits_eur_to_date?: number;
-            /** @description Omitted in blind mode. */
+            /** @description Omitted in blind mode and when the player is not in the week's queue. */
             score?: number | null;
-            /** @description Omitted in blind mode. */
+            /** @description A score of 0 is always low. Omitted in blind mode and when the player is not in the week's queue. */
             band?: components["schemas"]["Band"];
-            /** @description Omitted in blind mode. */
+            /** @description Omitted in blind mode and when the player is not in the week's queue. */
             rank?: number;
             /**
-             * @description Omitted in blind mode.
+             * @description Omitted in blind mode and when the player is not in the week's queue.
              * @example 100
              */
             rank_of?: number;
@@ -293,7 +302,7 @@ export interface components {
             first_high_day?: number | null;
             /** @description First day any fixed rule fired. Omitted in blind mode. */
             first_rule_flag_day?: number | null;
-            /** @description Omitted in blind mode. */
+            /** @description Omitted in blind mode and when the player is not in the week's queue. */
             reasons?: components["schemas"]["Reason"][];
             /** @description Omitted in blind mode. */
             rule_flags?: {
@@ -320,8 +329,8 @@ export interface components {
         };
         TimelineScore: {
             day: number;
-            score: number | null;
-            band?: components["schemas"]["Band"];
+            score: number;
+            band: components["schemas"]["Band"];
         };
         Timeline: {
             player_id: string;
@@ -332,13 +341,13 @@ export interface components {
             first_rule_flag_day?: number | null;
             /** @description Only days with activity; the client fills gaps with zero. */
             days: components["schemas"]["TimelineDay"][];
-            /** @description One entry per day 0..effective day, ascending. Score is null where the model gave none. Omitted in blind mode. */
+            /** @description One entry per week in the queue up to as_of_day, ascending. Omitted in blind mode. */
             scores?: components["schemas"]["TimelineScore"][];
             meta: components["schemas"]["Meta"];
         };
         Session: {
             session_no: number;
-            start_day: number;
+            day: number;
             duration_s: number;
             deposits_n: number;
             /** Format: double */
@@ -375,11 +384,11 @@ export interface components {
         };
         OperatorSummary: {
             operator_code: components["schemas"]["OperatorCode"];
+            /** @description Size of the brand's queue that week */
             players: number;
             high: number;
             elevated: number;
             low: number;
-            insufficient_data: number;
             /** @description High or elevated players that a fixed rule also flags */
             flagged_by_rules_too: number;
             reviewed: number;
@@ -397,8 +406,6 @@ export interface components {
             data_protection: string;
             ethical_risks: string;
             limits: string[];
-            /** @description Review capacity the evaluation numbers are quoted at */
-            default_capacity: number;
             /** @description One row per observation window, evaluation split and method */
             metrics: components["schemas"]["ModelMetric"][];
         };
@@ -515,7 +522,7 @@ export interface components {
         };
     };
     parameters: {
-        /** @description Days since each player's own first activity. Defaults to replay.default_day. */
+        /** @description A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day. */
         AsOfDay: number;
         Mode: "normal" | "blind";
         PlayerId: string;
@@ -551,15 +558,14 @@ export interface operations {
     getQueue: {
         parameters: {
             query?: {
-                /** @description Days since each player's own first activity. Defaults to replay.default_day. */
+                /** @description A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day. */
                 as_of_day?: components["parameters"]["AsOfDay"];
                 mode?: components["parameters"]["Mode"];
                 operator?: components["schemas"]["OperatorCode"];
                 /** @description Comma-separated. Ignored in blind mode. */
                 band?: string;
+                /** @description Reviewed means a review saved for this week. In blind mode: a blind review by the caller for this or an earlier week. */
                 review_status?: "all" | "pending" | "reviewed";
-                /** @description Review capacity, the number of rows returned. Defaults to the model card's default_capacity, else 10. Ignored in blind mode. */
-                capacity?: number;
             };
             header?: never;
             path?: never;
@@ -584,7 +590,7 @@ export interface operations {
     getPlayer: {
         parameters: {
             query?: {
-                /** @description Days since each player's own first activity. Defaults to replay.default_day. */
+                /** @description A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day. */
                 as_of_day?: components["parameters"]["AsOfDay"];
                 mode?: components["parameters"]["Mode"];
             };
@@ -613,7 +619,7 @@ export interface operations {
     getPlayerTimeline: {
         parameters: {
             query?: {
-                /** @description Days since each player's own first activity. Defaults to replay.default_day. */
+                /** @description A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day. */
                 as_of_day?: components["parameters"]["AsOfDay"];
                 mode?: components["parameters"]["Mode"];
             };
@@ -642,7 +648,7 @@ export interface operations {
     listPlayerSessions: {
         parameters: {
             query?: {
-                /** @description Days since each player's own first activity. Defaults to replay.default_day. */
+                /** @description A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day. */
                 as_of_day?: components["parameters"]["AsOfDay"];
                 limit?: number;
                 /** @description Cursor. Returns sessions with a lower session number. */
@@ -672,7 +678,7 @@ export interface operations {
     listPlayerReviews: {
         parameters: {
             query?: {
-                /** @description Days since each player's own first activity. Defaults to replay.default_day. */
+                /** @description A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day. */
                 as_of_day?: components["parameters"]["AsOfDay"];
                 mode?: components["parameters"]["Mode"];
             };
@@ -732,7 +738,7 @@ export interface operations {
     listOperators: {
         parameters: {
             query?: {
-                /** @description Days since each player's own first activity. Defaults to replay.default_day. */
+                /** @description A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day. */
                 as_of_day?: components["parameters"]["AsOfDay"];
             };
             header?: never;

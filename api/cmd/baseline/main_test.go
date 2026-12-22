@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -81,13 +83,6 @@ func TestRun_WritesValidArtifacts(t *testing.T) {
 	if err := run([]string{"-in", in, "-out", out}, &stderr); err != nil {
 		t.Fatal(err)
 	}
-	folder, err := artifacts.Open(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := folder.Validate(); err != nil {
-		t.Fatal(err)
-	}
 	card := readCard(t, out)
 	if card["synthetic"] != false || card["model_version"] != "tsi-test-v0" || card["dataset_version"] != "ANTE financial CSV v4 (2026-11-23)" {
 		t.Errorf("card = %v", card)
@@ -103,8 +98,8 @@ func TestRun_WritesValidArtifacts(t *testing.T) {
 	if !found {
 		t.Errorf("limits = %v, want the fixed-rate snapshot entry", limits)
 	}
-	if card["default_day"] != float64(5) {
-		t.Errorf("default_day = %v, want 5", card["default_day"])
+	if card["default_day"] != float64(7) {
+		t.Errorf("default_day = %v, want 7", card["default_day"])
 	}
 	lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
 	parquets := 0
@@ -143,16 +138,37 @@ func TestRun_WritesValidArtifacts(t *testing.T) {
 			}
 		}
 	}
+	folder, err := artifacts.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := folder.Validate(); err != nil {
+		t.Fatal(err)
+	}
 }
 
-func TestRun_DefaultDayClamped(t *testing.T) {
+func TestRun_DefaultDayIsLastCutoff(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "v0")
 	var stderr bytes.Buffer
 	if err := run([]string{"-in", export(t, 300), "-out", out}, &stderr); err != nil {
 		t.Fatal(err)
 	}
-	if got := readCard(t, out)["default_day"]; got != float64(120) {
-		t.Errorf("default_day = %v, want 120", got)
+	card := readCard(t, out)
+	if card["default_day"] != float64(301) || card["day_zero"] != "2021-11-01" {
+		t.Errorf("default_day = %v, day_zero = %v, want 301 and 2021-11-01", card["default_day"], card["day_zero"])
+	}
+	limits, _ := card["limits"].([]any)
+	for _, want := range []string{
+		"Look-back windows of 7 and 30 days start 1 hour earlier than the protocol's, because activity is stored per day.",
+		"In a queue of fewer than 20 players the high band can be one player, which is more than 5% of the queue, so an early high date can come from a small queue.",
+		"The default week, 29 August 2022, has no complete 30-day follow-up in the data and is outside the evaluation.",
+	} {
+		if !slices.Contains(limits, any(want)) {
+			t.Errorf("limits lack %q", want)
+		}
+	}
+	if strings.Contains(stderr.String(), "review_sample.parquet 0 rows") {
+		t.Errorf("review_sample empty: %q", stderr.String())
 	}
 	folder, err := artifacts.Open(out)
 	if err != nil {
@@ -161,8 +177,28 @@ func TestRun_DefaultDayClamped(t *testing.T) {
 	if err := folder.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(stderr.String(), "review_sample.parquet 0 rows") {
-		t.Errorf("review_sample empty: %q", stderr.String())
+}
+
+func TestRun_NoEligiblePlayer(t *testing.T) {
+	in := export(t, 5)
+	files, err := filepath.Glob(filepath.Join(in, "b1", "csv", "*", "*.csv"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("files %v: %v", files, err)
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, f, strings.NewReplacer(",ROUND,", ",status,", ",DepositWithdraw,", ",status,").Replace(string(b)))
+	}
+	out := filepath.Join(t.TempDir(), "v0")
+	err = run([]string{"-in", in, "-out", out}, &bytes.Buffer{})
+	if err == nil || err.Error() != "no player is eligible at any cutoff" {
+		t.Fatalf("err = %v", err)
+	}
+	if _, serr := os.Stat(out); !errors.Is(serr, os.ErrNotExist) {
+		t.Errorf("output folder exists: %v", serr)
 	}
 }
 

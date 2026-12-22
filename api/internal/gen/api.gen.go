@@ -19,10 +19,9 @@ import (
 
 // Defines values for Band.
 const (
-	Elevated         Band = "elevated"
-	High             Band = "high"
-	InsufficientData Band = "insufficient_data"
-	Low              Band = "low"
+	Elevated Band = "elevated"
+	High     Band = "high"
+	Low      Band = "low"
 )
 
 // Valid indicates whether the value is a known member of the Band enum.
@@ -31,8 +30,6 @@ func (e Band) Valid() bool {
 	case Elevated:
 		return true
 	case High:
-		return true
-	case InsufficientData:
 		return true
 	case Low:
 		return true
@@ -462,8 +459,6 @@ type IngestResult struct {
 
 // Meta defines model for Meta.
 type Meta struct {
-	// Capacity Review capacity in use: the request's capacity on the queue, the default elsewhere
-	Capacity          int     `json:"capacity"`
 	DatasetVersion    *string `json:"dataset_version"`
 	FeatureSetVersion *string `json:"feature_set_version"`
 	ModelVersion      string  `json:"model_version"`
@@ -471,10 +466,7 @@ type Meta struct {
 
 // ModelCard defines model for ModelCard.
 type ModelCard struct {
-	DataProtection string `json:"data_protection"`
-
-	// DefaultCapacity Review capacity the evaluation numbers are quoted at
-	DefaultCapacity int      `json:"default_capacity"`
+	DataProtection  string   `json:"data_protection"`
 	EthicalRisks    string   `json:"ethical_risks"`
 	IntendedUse     string   `json:"intended_use"`
 	LabelDefinition string   `json:"label_definition"`
@@ -519,11 +511,12 @@ type OperatorSummary struct {
 	// FlaggedByRulesToo High or elevated players that a fixed rule also flags
 	FlaggedByRulesToo int          `json:"flagged_by_rules_too"`
 	High              int          `json:"high"`
-	InsufficientData  int          `json:"insufficient_data"`
 	Low               int          `json:"low"`
 	OperatorCode      OperatorCode `json:"operator_code"`
-	Players           int          `json:"players"`
-	Reviewed          int          `json:"reviewed"`
+
+	// Players Size of the brand's queue that week
+	Players  int `json:"players"`
+	Reviewed int `json:"reviewed"`
 }
 
 // Outcome defines model for Outcome.
@@ -533,30 +526,33 @@ type Outcome string
 type PlayerCase struct {
 	AsOfDay int `json:"as_of_day"`
 
-	// Band Omitted in blind mode.
-	Band              *Band    `json:"band,omitempty"`
+	// Band A score of 0 is always low. Omitted in blind mode and when the player is not in the week's queue.
+	Band *Band `json:"band,omitempty"`
+
+	// DaysObserved as_of_day minus the player's first day
 	DaysObserved      int      `json:"days_observed"`
 	DepositsEurToDate *float64 `json:"deposits_eur_to_date,omitempty"`
 	DepositsToDate    int      `json:"deposits_to_date"`
-	EffectiveDay      int      `json:"effective_day"`
 
 	// FirstHighDay First day this player entered the high band. Omitted in blind mode.
 	FirstHighDay *int `json:"first_high_day,omitempty"`
 
 	// FirstRuleFlagDay First day any fixed rule fired. Omitted in blind mode.
-	FirstRuleFlagDay  *int         `json:"first_rule_flag_day,omitempty"`
-	HistoryEndedOnDay *int         `json:"history_ended_on_day,omitempty"`
-	Meta              Meta         `json:"meta"`
-	OperatorCode      OperatorCode `json:"operator_code"`
-	PlayerId          string       `json:"player_id"`
+	FirstRuleFlagDay *int `json:"first_rule_flag_day,omitempty"`
 
-	// Rank Omitted in blind mode.
+	// LastActiveDay Last day with activity before as_of_day
+	LastActiveDay *int         `json:"last_active_day,omitempty"`
+	Meta          Meta         `json:"meta"`
+	OperatorCode  OperatorCode `json:"operator_code"`
+	PlayerId      string       `json:"player_id"`
+
+	// Rank Omitted in blind mode and when the player is not in the week's queue.
 	Rank *int `json:"rank,omitempty"`
 
-	// RankOf Omitted in blind mode.
+	// RankOf Omitted in blind mode and when the player is not in the week's queue.
 	RankOf *int `json:"rank_of,omitempty"`
 
-	// Reasons Omitted in blind mode.
+	// Reasons Omitted in blind mode and when the player is not in the week's queue.
 	Reasons *[]Reason `json:"reasons,omitempty"`
 
 	// RuleFlags Omitted in blind mode.
@@ -566,7 +562,7 @@ type PlayerCase struct {
 		Text     string `json:"text"`
 	} `json:"rule_flags,omitempty"`
 
-	// Score Omitted in blind mode.
+	// Score Omitted in blind mode and when the player is not in the week's queue.
 	Score          *float32 `json:"score,omitempty"`
 	SessionsToDate int      `json:"sessions_to_date"`
 }
@@ -577,12 +573,11 @@ type Queue struct {
 
 	// Counts Band counts across all operators; empty in blind mode.
 	Counts struct {
-		Elevated                *int `json:"elevated,omitempty"`
-		High                    *int `json:"high,omitempty"`
-		InsufficientData        *int `json:"insufficient_data,omitempty"`
-		Low                     *int `json:"low,omitempty"`
-		NewHighSincePreviousDay *int `json:"new_high_since_previous_day,omitempty"`
-		PendingReview           *int `json:"pending_review,omitempty"`
+		Elevated                 *int `json:"elevated,omitempty"`
+		High                     *int `json:"high,omitempty"`
+		Low                      *int `json:"low,omitempty"`
+		NewHighSincePreviousWeek *int `json:"new_high_since_previous_week,omitempty"`
+		PendingReview            *int `json:"pending_review,omitempty"`
 	} `json:"counts"`
 	Items []QueueItem `json:"items"`
 	Meta  Meta        `json:"meta"`
@@ -594,34 +589,40 @@ type QueueMode string
 
 // QueueItem defines model for QueueItem.
 type QueueItem struct {
-	Band         *Band `json:"band,omitempty"`
-	DaysObserved int   `json:"days_observed"`
+	Band *Band `json:"band,omitempty"`
 
-	// EffectiveDay min(as_of_day, last_day)
-	EffectiveDay int `json:"effective_day"`
+	// DaysObserved as_of_day minus the player's first day
+	DaysObserved int `json:"days_observed"`
 
 	// FlaggedByRules Omitted in blind mode
-	FlaggedByRules    *bool    `json:"flagged_by_rules,omitempty"`
-	HistoryEndedOnDay *int     `json:"history_ended_on_day,omitempty"`
-	LastOutcome       *Outcome `json:"last_outcome,omitempty"`
+	FlaggedByRules *bool `json:"flagged_by_rules,omitempty"`
+
+	// LastActiveDay Last day with activity before as_of_day
+	LastActiveDay *int     `json:"last_active_day,omitempty"`
+	LastOutcome   *Outcome `json:"last_outcome,omitempty"`
 
 	// MainReason Text of the top reason. Omitted in blind mode.
 	MainReason   *string      `json:"main_reason,omitempty"`
 	OperatorCode OperatorCode `json:"operator_code"`
 	PlayerId     string       `json:"player_id"`
 
-	// Rank Omitted in blind mode
-	Rank         *int                  `json:"rank,omitempty"`
+	// Rank Rank inside the brand. Omitted in blind mode
+	Rank *int `json:"rank,omitempty"`
+
+	// RankOf Players in the brand's queue that week. Omitted in blind mode
+	RankOf *int `json:"rank_of,omitempty"`
+
+	// ReviewStatus Reviewed means a review saved for this week. In blind mode: a blind review by the caller for this or an earlier week.
 	ReviewStatus QueueItemReviewStatus `json:"review_status"`
 
 	// Score Omitted in blind mode
 	Score *float32 `json:"score,omitempty"`
 
-	// ScoreTrend30d Score on each of the last 30 days, oldest first. Omitted in blind mode.
-	ScoreTrend30d *[]*float32 `json:"score_trend_30d,omitempty"`
+	// ScoreTrend Score in each of the last 12 weeks, oldest first; null for a week outside the queue. Omitted in blind mode.
+	ScoreTrend *[]*float32 `json:"score_trend,omitempty"`
 }
 
-// QueueItemReviewStatus defines model for QueueItem.ReviewStatus.
+// QueueItemReviewStatus Reviewed means a review saved for this week. In blind mode: a blind review by the caller for this or an earlier week.
 type QueueItemReviewStatus string
 
 // Reason defines model for Reason.
@@ -635,11 +636,13 @@ type Reason struct {
 
 // Replay defines model for Replay.
 type Replay struct {
-	DefaultDay   int    `json:"default_day"`
-	MaxDay       int    `json:"max_day"`
-	Meta         Meta   `json:"meta"`
-	MinDay       int    `json:"min_day"`
-	ModelVersion string `json:"model_version"`
+	// DayZero The Monday that is day 0
+	DayZero      openapi_types.Date `json:"day_zero"`
+	DefaultDay   int                `json:"default_day"`
+	MaxDay       int                `json:"max_day"`
+	Meta         Meta               `json:"meta"`
+	MinDay       int                `json:"min_day"`
+	ModelVersion string             `json:"model_version"`
 }
 
 // Review defines model for Review.
@@ -668,6 +671,7 @@ type ReviewCreateMode string
 
 // Session defines model for Session.
 type Session struct {
+	Day         int     `json:"day"`
 	DepositsEur float64 `json:"deposits_eur"`
 	DepositsN   int     `json:"deposits_n"`
 	DurationS   int     `json:"duration_s"`
@@ -677,7 +681,6 @@ type Session struct {
 	IsNight      bool    `json:"is_night"`
 	NetResultEur float64 `json:"net_result_eur"`
 	SessionNo    int     `json:"session_no"`
-	StartDay     int     `json:"start_day"`
 }
 
 // SessionPage defines model for SessionPage.
@@ -701,7 +704,7 @@ type Timeline struct {
 	Meta             Meta   `json:"meta"`
 	PlayerId         string `json:"player_id"`
 
-	// Scores One entry per day 0..effective day, ascending. Score is null where the model gave none. Omitted in blind mode.
+	// Scores One entry per week in the queue up to as_of_day, ascending. Omitted in blind mode.
 	Scores *[]TimelineScore `json:"scores,omitempty"`
 }
 
@@ -720,9 +723,9 @@ type TimelineDay struct {
 
 // TimelineScore defines model for TimelineScore.
 type TimelineScore struct {
-	Band  *Band    `json:"band,omitempty"`
-	Day   int      `json:"day"`
-	Score *float32 `json:"score"`
+	Band  Band    `json:"band"`
+	Day   int     `json:"day"`
+	Score float32 `json:"score"`
 }
 
 // AsOfDay defines model for AsOfDay.
@@ -745,13 +748,13 @@ type Unauthorized = Error
 
 // ListOperatorsParams defines parameters for ListOperators.
 type ListOperatorsParams struct {
-	// AsOfDay Days since each player's own first activity. Defaults to replay.default_day.
+	// AsOfDay A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day.
 	AsOfDay *AsOfDay `form:"as_of_day,omitempty" json:"as_of_day,omitempty"`
 }
 
 // GetPlayerParams defines parameters for GetPlayer.
 type GetPlayerParams struct {
-	// AsOfDay Days since each player's own first activity. Defaults to replay.default_day.
+	// AsOfDay A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day.
 	AsOfDay *AsOfDay             `form:"as_of_day,omitempty" json:"as_of_day,omitempty"`
 	Mode    *GetPlayerParamsMode `form:"mode,omitempty" json:"mode,omitempty"`
 }
@@ -761,7 +764,7 @@ type GetPlayerParamsMode string
 
 // ListPlayerReviewsParams defines parameters for ListPlayerReviews.
 type ListPlayerReviewsParams struct {
-	// AsOfDay Days since each player's own first activity. Defaults to replay.default_day.
+	// AsOfDay A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day.
 	AsOfDay *AsOfDay                     `form:"as_of_day,omitempty" json:"as_of_day,omitempty"`
 	Mode    *ListPlayerReviewsParamsMode `form:"mode,omitempty" json:"mode,omitempty"`
 }
@@ -771,7 +774,7 @@ type ListPlayerReviewsParamsMode string
 
 // ListPlayerSessionsParams defines parameters for ListPlayerSessions.
 type ListPlayerSessionsParams struct {
-	// AsOfDay Days since each player's own first activity. Defaults to replay.default_day.
+	// AsOfDay A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day.
 	AsOfDay *AsOfDay `form:"as_of_day,omitempty" json:"as_of_day,omitempty"`
 	Limit   *int     `form:"limit,omitempty" json:"limit,omitempty"`
 
@@ -781,7 +784,7 @@ type ListPlayerSessionsParams struct {
 
 // GetPlayerTimelineParams defines parameters for GetPlayerTimeline.
 type GetPlayerTimelineParams struct {
-	// AsOfDay Days since each player's own first activity. Defaults to replay.default_day.
+	// AsOfDay A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day.
 	AsOfDay *AsOfDay                     `form:"as_of_day,omitempty" json:"as_of_day,omitempty"`
 	Mode    *GetPlayerTimelineParamsMode `form:"mode,omitempty" json:"mode,omitempty"`
 }
@@ -791,17 +794,16 @@ type GetPlayerTimelineParamsMode string
 
 // GetQueueParams defines parameters for GetQueue.
 type GetQueueParams struct {
-	// AsOfDay Days since each player's own first activity. Defaults to replay.default_day.
+	// AsOfDay A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day.
 	AsOfDay  *AsOfDay            `form:"as_of_day,omitempty" json:"as_of_day,omitempty"`
 	Mode     *GetQueueParamsMode `form:"mode,omitempty" json:"mode,omitempty"`
 	Operator *OperatorCode       `form:"operator,omitempty" json:"operator,omitempty"`
 
 	// Band Comma-separated. Ignored in blind mode.
-	Band         *string                     `form:"band,omitempty" json:"band,omitempty"`
-	ReviewStatus *GetQueueParamsReviewStatus `form:"review_status,omitempty" json:"review_status,omitempty"`
+	Band *string `form:"band,omitempty" json:"band,omitempty"`
 
-	// Capacity Review capacity, the number of rows returned. Defaults to the model card's default_capacity, else 10. Ignored in blind mode.
-	Capacity *int `form:"capacity,omitempty" json:"capacity,omitempty"`
+	// ReviewStatus Reviewed means a review saved for this week. In blind mode: a blind review by the caller for this or an earlier week.
+	ReviewStatus *GetQueueParamsReviewStatus `form:"review_status,omitempty" json:"review_status,omitempty"`
 }
 
 // GetQueueParamsMode defines parameters for GetQueue.
@@ -1075,10 +1077,10 @@ type ServerInterface interface {
 	// CreateReview Save a review
 	// (POST /api/v1/players/{player_id}/reviews)
 	CreateReview(w http.ResponseWriter, r *http.Request, playerId PlayerId)
-	// ListPlayerSessions Sessions up to as_of_day, newest first
+	// ListPlayerSessions Sessions before as_of_day, newest first
 	// (GET /api/v1/players/{player_id}/sessions)
 	ListPlayerSessions(w http.ResponseWriter, r *http.Request, playerId PlayerId, params ListPlayerSessionsParams)
-	// GetPlayerTimeline Daily activity from day 0 up to as_of_day
+	// GetPlayerTimeline Daily activity before as_of_day
 	// (GET /api/v1/players/{player_id}/timeline)
 	GetPlayerTimeline(w http.ResponseWriter, r *http.Request, playerId PlayerId, params GetPlayerTimelineParams)
 	// GetQueue Review queue as of a replay day
@@ -1129,13 +1131,13 @@ func (_ Unimplemented) CreateReview(w http.ResponseWriter, r *http.Request, play
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ListPlayerSessions Sessions up to as_of_day, newest first
+// ListPlayerSessions Sessions before as_of_day, newest first
 // (GET /api/v1/players/{player_id}/sessions)
 func (_ Unimplemented) ListPlayerSessions(w http.ResponseWriter, r *http.Request, playerId PlayerId, params ListPlayerSessionsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetPlayerTimeline Daily activity from day 0 up to as_of_day
+// GetPlayerTimeline Daily activity before as_of_day
 // (GET /api/v1/players/{player_id}/timeline)
 func (_ Unimplemented) GetPlayerTimeline(w http.ResponseWriter, r *http.Request, playerId PlayerId, params GetPlayerTimelineParams) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -1550,19 +1552,6 @@ func (siw *ServerInterfaceWrapper) GetQueue(w http.ResponseWriter, r *http.Reque
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "review_status"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "review_status", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "capacity" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "capacity", r.URL.Query(), &params.Capacity, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "capacity"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "capacity", Err: err})
 		}
 		return
 	}
@@ -2448,10 +2437,10 @@ type StrictServerInterface interface {
 	// CreateReview Save a review
 	// (POST /api/v1/players/{player_id}/reviews)
 	CreateReview(ctx context.Context, request CreateReviewRequestObject) (CreateReviewResponseObject, error)
-	// ListPlayerSessions Sessions up to as_of_day, newest first
+	// ListPlayerSessions Sessions before as_of_day, newest first
 	// (GET /api/v1/players/{player_id}/sessions)
 	ListPlayerSessions(ctx context.Context, request ListPlayerSessionsRequestObject) (ListPlayerSessionsResponseObject, error)
-	// GetPlayerTimeline Daily activity from day 0 up to as_of_day
+	// GetPlayerTimeline Daily activity before as_of_day
 	// (GET /api/v1/players/{player_id}/timeline)
 	GetPlayerTimeline(ctx context.Context, request GetPlayerTimelineRequestObject) (GetPlayerTimelineResponseObject, error)
 	// GetQueue Review queue as of a replay day

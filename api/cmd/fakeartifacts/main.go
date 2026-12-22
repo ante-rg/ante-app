@@ -66,7 +66,7 @@ func run(args []string, stderr io.Writer) error {
 		name string
 		n    int
 	}{
-		{"players", len(ds.Players)}, {"daily_scores", len(ds.Scores)}, {"daily_activity", len(ds.Activity)},
+		{"players", len(ds.Players)}, {"weekly_scores", len(ds.Scores)}, {"daily_activity", len(ds.Activity)},
 		{"sessions", len(ds.Sessions)}, {"rule_flags", len(ds.RuleFlags)}, {"review_sample", len(ds.Sample)},
 	} {
 		_, _ = fmt.Fprintf(stderr, "%s.parquet %d rows\n", l.name, l.n)

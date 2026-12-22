@@ -2,12 +2,14 @@ import { useQuery } from '@tanstack/react-query';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import { ApiError, getReplay, type Replay } from '../api/client';
+import { dayToIso, formatDay, isoToDay } from '../format';
 
 type ReplayDay = {
   day: number;
   minDay: number;
   maxDay: number;
-  defaultDay: number;
+  week: string;
+  dateOf: (day: number) => string;
   setDay: (n: number) => void;
   replay: Replay;
 };
@@ -33,33 +35,36 @@ export function useReplayDay(): ReplayDay {
 function Loaded({ replay, children }: { replay: Replay; children: ReactNode }) {
   const [params, setParams] = useSearchParams();
   const { state } = useLocation();
-  const { min_day: minDay, max_day: maxDay, default_day: defaultDay } = replay;
-  const clamp = useCallback((n: number) => Math.min(maxDay, Math.max(minDay, n)), [minDay, maxDay]);
+  const { day_zero: dayZero, min_day: minDay, max_day: maxDay, default_day: defaultDay } = replay;
+  const clamp = useCallback((n: number) => Math.min(maxDay, Math.max(minDay, Math.floor(n / 7) * 7)), [minDay, maxDay]);
 
-  const raw = params.get('day');
-  const parsed = raw !== null && /^-?\d+$/.test(raw) ? Number(raw) : null;
-  const day = parsed === null ? defaultDay : clamp(parsed);
+  const raw = params.get('week');
+  const asked = raw === null ? null : isoToDay(dayZero, raw);
+  const day = asked === null ? defaultDay : clamp(asked);
+  const week = dayToIso(dayZero, day);
+  const dateOf = useCallback((n: number) => formatDay(dayZero, n), [dayZero]);
 
   const setDay = useCallback(
     (n: number) =>
       setParams(
         (prev) => {
           const next = new URLSearchParams(prev);
-          next.set('day', String(clamp(n)));
+          next.delete('day');
+          next.set('week', dayToIso(dayZero, clamp(n)));
           return next;
         },
         { replace: true, state },
       ),
-    [clamp, setParams, state],
+    [clamp, dayZero, setParams, state],
   );
 
   useEffect(() => {
-    if (raw !== null && raw !== String(day)) setDay(day);
-  }, [raw, day, setDay]);
+    if (raw !== null && raw !== week) setDay(day);
+  }, [raw, week, day, setDay]);
 
   const value = useMemo(
-    () => ({ day, minDay, maxDay, defaultDay, setDay, replay }),
-    [day, minDay, maxDay, defaultDay, setDay, replay],
+    () => ({ day, minDay, maxDay, week, dateOf, setDay, replay }),
+    [day, minDay, maxDay, week, dateOf, setDay, replay],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

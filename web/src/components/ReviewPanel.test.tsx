@@ -1,12 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ReplayDayProvider } from '../replay/ReplayDay';
+import { replayBody } from '../test/render';
 import { ReviewPanel } from './ReviewPanel';
 
 const review = (o: Record<string, unknown> = {}) => ({
   id: 1,
   player_id: 'S01',
-  as_of_day: 12,
+  as_of_day: 84,
   outcome: 'no_concern',
   note: null,
   reviewer: 'a@b.co',
@@ -16,23 +20,38 @@ const review = (o: Record<string, unknown> = {}) => ({
   ...o,
 });
 
+function Providers({ client, children }: { client: QueryClient; children: ReactNode }) {
+  return (
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <ReplayDayProvider>{children}</ReplayDayProvider>
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+}
+
+const newClient = () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['replay'], replayBody);
+  return client;
+};
+
 type Opts = { items?: unknown[]; getStatus?: number; postStatus?: number; mode?: 'blind' };
 function setup({ items = [], getStatus = 200, postStatus = 201, mode }: Opts = {}) {
   const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === 'POST') {
       const b = JSON.parse(String(init.body));
-      return new Response(JSON.stringify(review({ ...b, as_of_day: 12 })), { status: postStatus });
+      return new Response(JSON.stringify(review({ ...b, as_of_day: 84 })), { status: postStatus });
     }
     return new Response(JSON.stringify(getStatus === 200 ? { items } : { code: 'x', message: 'x' }), {
       status: getStatus,
     });
   });
   vi.stubGlobal('fetch', fetchMock);
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={client}>
-      <ReviewPanel playerId="S01" day={15} effectiveDay={12} mode={mode} />
-    </QueryClientProvider>,
+    <Providers client={newClient()}>
+      <ReviewPanel playerId="S01" day={84} mode={mode} />
+    </Providers>,
   );
   const posts = () => fetchMock.mock.calls.filter((c) => c[1]?.method === 'POST');
   const gets = () => fetchMock.mock.calls.filter((c) => c[1]?.method !== 'POST');
@@ -45,12 +64,12 @@ describe('ReviewPanel', () => {
   it('shows the header, three outcomes and the note field', async () => {
     setup();
     expect(screen.getByRole('heading', { name: 'Your review' })).toBeInTheDocument();
-    expect(screen.getByText('Saved with day 12')).toBeInTheDocument();
+    expect(screen.getByText('Saved for 25 Mar 2024')).toBeInTheDocument();
     expect(screen.getAllByRole('radio')).toHaveLength(3);
     expect(screen.getByLabelText(/Intervention needed/)).toBeInTheDocument();
     expect(screen.getByText('The operator should contact this player.')).toBeInTheDocument();
     expect(screen.getByText('Activity looks controlled.')).toBeInTheDocument();
-    expect(screen.getByText('Look again later in the replay.')).toBeInTheDocument();
+    expect(screen.getByText('Look again in a later week.')).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: /Note/ })).toHaveAttribute('maxlength', '2000');
     expect(await screen.findByText('None yet.')).toBeInTheDocument();
   });
@@ -62,15 +81,15 @@ describe('ReviewPanel', () => {
     expect(posts()).toHaveLength(0);
   });
 
-  it('saves, confirms with the effective day, resets and refetches', async () => {
+  it('saves, confirms with the date, resets and refetches', async () => {
     const { posts, gets } = setup();
     await screen.findByText('None yet.');
     fireEvent.click(screen.getByLabelText(/No concern/));
     fireEvent.change(screen.getByRole('textbox', { name: /Note/ }), { target: { value: 'ok' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save review' }));
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Review saved: No concern, day 12.'));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Review saved: No concern, 25 Mar 2024.'));
     expect(JSON.parse(String(posts()[0][1]?.body))).toEqual({
-      as_of_day: 15,
+      as_of_day: 84,
       outcome: 'no_concern',
       note: 'ok',
       mode: 'normal',
@@ -103,23 +122,23 @@ describe('ReviewPanel', () => {
       'fetch',
       vi.fn(async (_u: RequestInfo | URL, init?: RequestInit) =>
         init?.method === 'POST'
-          ? new Response(JSON.stringify(review({ as_of_day: 12 })), { status: 201 })
+          ? new Response(JSON.stringify(review()), { status: 201 })
           : new Response(JSON.stringify({ items: [] }), { status: 200 }),
       ),
     );
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = newClient();
     const ui = (day: number) => (
-      <QueryClientProvider client={client}>
-        <ReviewPanel playerId="S01" day={day} effectiveDay={day} />
-      </QueryClientProvider>
+      <Providers client={client}>
+        <ReviewPanel playerId="S01" day={day} />
+      </Providers>
     );
-    const { rerender } = render(ui(12));
+    const { rerender } = render(ui(84));
     fireEvent.click(screen.getByLabelText(/No concern/));
     fireEvent.click(screen.getByRole('button', { name: 'Save review' }));
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Review saved: No concern, day 12.'));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Review saved: No concern, 25 Mar 2024.'));
     fireEvent.change(screen.getByRole('textbox', { name: /Note/ }), { target: { value: 'draft' } });
     fireEvent.click(screen.getByLabelText(/Intervention needed/));
-    rerender(ui(13));
+    rerender(ui(91));
     expect(screen.getByRole('status')).toBeEmptyDOMElement();
     expect(screen.getByRole('textbox', { name: /Note/ })).toHaveValue('draft');
     expect(screen.getByLabelText(/Intervention needed/)).toBeChecked();
@@ -133,9 +152,9 @@ describe('ReviewPanel', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
     render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <ReviewPanel playerId="S01" day={15} effectiveDay={12} />
-      </QueryClientProvider>,
+      <Providers client={newClient()}>
+        <ReviewPanel playerId="S01" day={84} />
+      </Providers>,
     );
     fireEvent.click(screen.getByLabelText(/No concern/));
     fireEvent.click(screen.getByRole('button', { name: 'Save review' }));
@@ -164,17 +183,17 @@ describe('ReviewPanel', () => {
   it('lists earlier reviews as text', async () => {
     setup({
       items: [
-        review({ id: 2, as_of_day: 9, outcome: 'intervention_needed', note: '<b>x</b>', reviewer: 'z@b.co' }),
-        review({ id: 1, as_of_day: 4, outcome: 'not_enough_data', note: 'first' }),
+        review({ id: 2, as_of_day: 77, outcome: 'intervention_needed', note: '<b>x</b>', reviewer: 'z@b.co' }),
+        review({ id: 1, as_of_day: 70, outcome: 'not_enough_data', note: 'first' }),
       ],
     });
     const first = await screen.findByText(/<b>x<\/b>/);
     expect(first.closest('li')).toHaveTextContent('Intervention needed');
-    expect(first.closest('li')).toHaveTextContent('day 9');
+    expect(first.closest('li')).toHaveTextContent('18 Mar 2024');
     expect(first.closest('li')).toHaveTextContent('z@b.co');
     expect(first.querySelector('b')).toBeNull();
     const items = screen.getAllByRole('listitem');
-    expect(items[0]).toHaveTextContent('day 9');
+    expect(items[0]).toHaveTextContent('18 Mar 2024');
     expect(items[1]).toHaveTextContent('Not enough data to decide');
     expect(items[1]).toHaveTextContent('first');
   });

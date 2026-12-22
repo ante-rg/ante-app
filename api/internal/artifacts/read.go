@@ -12,14 +12,14 @@ import (
 )
 
 type Player struct {
-	PlayerID, OperatorCode              string
-	LastDay, SessionCount, DepositCount int32
+	PlayerID, OperatorCode                        string
+	FirstDay, LastDay, SessionCount, DepositCount int32
 }
 
 type Score struct {
 	PlayerID string
 	Day      int32
-	Score    *float64
+	Score    float64
 	Reasons  string
 }
 
@@ -34,10 +34,10 @@ type Activity struct {
 }
 
 type Session struct {
-	PlayerID                                  string
-	SessionNo, StartDay, DurationS, DepositsN int32
-	DepositsEUR, NetResultEUR                 float64
-	IsNight, IsChase                          bool
+	PlayerID                             string
+	SessionNo, Day, DurationS, DepositsN int32
+	DepositsEUR, NetResultEUR            float64
+	IsNight, IsChase                     bool
 }
 
 type RuleFlag struct {
@@ -198,13 +198,13 @@ func scanGroup[T any](rg parquet.RowGroup, buf []parquet.Row, byLeaf []parquet.V
 
 func (fo *Folder) Players(fn func(row int, v Player) error) error {
 	return scan(fo, FilePlayers, colsPlayers, func(d *dec) Player {
-		return Player{d.str(0), d.str(1), d.int(2), d.int(3), d.int(4)}
+		return Player{d.str(0), d.str(1), d.int(2), d.int(3), d.int(4), d.int(5)}
 	}, fn)
 }
 
 func (fo *Folder) Scores(fn func(row int, v Score) error) error {
 	return scan(fo, FileScores, colsScores, func(d *dec) Score {
-		return Score{d.str(0), d.int(1), d.optFloat(2), d.str(3)}
+		return Score{d.str(0), d.int(1), d.float(2), d.str(3)}
 	}, fn)
 }
 

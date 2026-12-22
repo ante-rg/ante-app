@@ -17,11 +17,12 @@ export function mockApi(routes: Record<string, Route>) {
 }
 
 export const replayBody = {
-  min_day: 0,
-  max_day: 30,
-  default_day: 12,
+  day_zero: '2024-01-01',
+  min_day: 7,
+  max_day: 210,
+  default_day: 84,
   model_version: 'test-v0',
-  meta: { model_version: 'test-v0', dataset_version: null, feature_set_version: null, capacity: 10 },
+  meta: { model_version: 'test-v0', dataset_version: null, feature_set_version: null },
 };
 
 export function renderApp(url: string) {

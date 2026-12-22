@@ -15,6 +15,9 @@ import (
 
 const copyChunk = 10_000
 
+var errDayZeroChanged = errors.New("load reviews: day_zero differs from the active model and reviews exist; " +
+	"use artifacts with the same day_zero or load into a new database")
+
 func dbErr(table string, err error) error {
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) {
@@ -59,14 +62,6 @@ func copyTable[T any](ctx context.Context, tx pgx.Tx, table string, cols []strin
 	return total, flush()
 }
 
-func score32(p *float64) *float32 {
-	if p == nil {
-		return nil
-	}
-	v := float32(*p)
-	return &v
-}
-
 func load(ctx context.Context, pool *pgxpool.Pool, f *artifacts.Folder) (map[string]int64, error) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -75,6 +70,14 @@ func load(ctx context.Context, pool *pgxpool.Pool, f *artifacts.Folder) (map[str
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := store.New(tx)
 	n := map[string]int64{}
+
+	blocked, err := q.ReviewsBlockLoad(ctx, f.Card)
+	if err != nil {
+		return nil, dbErr("reviews", err)
+	}
+	if blocked {
+		return nil, errDayZeroChanged
+	}
 
 	var ids []string
 	seenOp := map[string]bool{}
@@ -86,7 +89,7 @@ func load(ctx context.Context, pool *pgxpool.Pool, f *artifacts.Folder) (map[str
 			}
 		}
 		if err := q.UpsertPlayer(ctx, store.UpsertPlayerParams{PlayerID: p.PlayerID, OperatorCode: p.OperatorCode,
-			LastDay: p.LastDay, SessionCount: p.SessionCount, DepositCount: p.DepositCount}); err != nil {
+			FirstDay: p.FirstDay, LastDay: p.LastDay, SessionCount: p.SessionCount, DepositCount: p.DepositCount}); err != nil {
 			return dbErr("players", err)
 		}
 		ids = append(ids, p.PlayerID)
@@ -97,6 +100,9 @@ func load(ctx context.Context, pool *pgxpool.Pool, f *artifacts.Folder) (map[str
 		return nil, err
 	}
 
+	if err := q.DeleteOtherPlayers(ctx, ids); err != nil {
+		return nil, dbErr("players", err)
+	}
 	for table, del := range map[string]func(context.Context, []string) error{
 		"daily_activity": q.DeleteActivityForPlayers, "sessions": q.DeleteSessionsForPlayers,
 		"rule_flags": q.DeleteRuleFlagsForPlayers,
@@ -115,10 +121,10 @@ func load(ctx context.Context, pool *pgxpool.Pool, f *artifacts.Folder) (map[str
 		return nil, err
 	}
 	if n["sessions"], err = copyTable(ctx, tx, "sessions",
-		[]string{"player_id", "session_no", "start_day", "duration_s", "deposits_n", "deposits_eur",
+		[]string{"player_id", "session_no", "day", "duration_s", "deposits_n", "deposits_eur",
 			"net_result_eur", "is_night", "is_chase"},
 		f.Sessions, func(s artifacts.Session) []any {
-			return []any{s.PlayerID, s.SessionNo, s.StartDay, s.DurationS, s.DepositsN, s.DepositsEUR,
+			return []any{s.PlayerID, s.SessionNo, s.Day, s.DurationS, s.DepositsN, s.DepositsEUR,
 				s.NetResultEUR, s.IsNight, s.IsChase}
 		}); err != nil {
 		return nil, err
@@ -139,10 +145,10 @@ func load(ctx context.Context, pool *pgxpool.Pool, f *artifacts.Folder) (map[str
 		return nil, dbErr("models", err)
 	}
 
-	if n["daily_scores"], err = copyTable(ctx, tx, "daily_scores",
+	if n["weekly_scores"], err = copyTable(ctx, tx, "weekly_scores",
 		[]string{"model_version", "player_id", "day", "score", "reasons"},
 		f.Scores, func(s artifacts.Score) []any {
-			return []any{f.ModelVersion, s.PlayerID, s.Day, score32(s.Score), s.Reasons}
+			return []any{f.ModelVersion, s.PlayerID, s.Day, float32(s.Score), s.Reasons}
 		}); err != nil {
 		return nil, err
 	}
@@ -151,8 +157,8 @@ func load(ctx context.Context, pool *pgxpool.Pool, f *artifacts.Folder) (map[str
 		f.Sample, func(s artifacts.Sample) []any { return []any{f.ModelVersion, s.PlayerID, s.Source, s.Position} }); err != nil {
 		return nil, err
 	}
-	if n["daily_ranks"], err = q.FillDailyRanks(ctx, f.ModelVersion); err != nil {
-		return nil, dbErr("daily_ranks", err)
+	if n["weekly_ranks"], err = q.FillWeeklyRanks(ctx, f.ModelVersion); err != nil {
+		return nil, dbErr("weekly_ranks", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {

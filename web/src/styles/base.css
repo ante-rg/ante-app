@@ -109,27 +109,6 @@ a {
   font-size: var(--text-sm);
 }
 
-.replay .soft {
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
-}
-
-.replay input[type="range"] {
-  width: 220px;
-  accent-color: var(--action);
-}
-
-.replay .day {
-  width: 7ch;
-  padding: var(--s1) var(--s2);
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-control);
-  background: var(--surface);
-  text-align: right;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
 .btn {
   border: 1px solid var(--rule);
   background: var(--surface);
@@ -141,7 +120,7 @@ a {
   font-weight: 500;
 }
 
-.btn:hover:not(:disabled) {
+.btn:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--sunken);
 }
 
@@ -155,7 +134,8 @@ a {
   filter: brightness(1.08);
 }
 
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled="true"] {
   opacity: 0.6;
   cursor: default;
 }
@@ -185,12 +165,6 @@ main {
   .replay {
     margin-left: 0;
     width: 100%;
-  }
-
-  .replay input[type="range"] {
-    flex: 1;
-    width: auto;
-    min-width: 120px;
   }
 }
 
@@ -223,8 +197,7 @@ main {
   background: var(--risk-elevated-tint);
 }
 
-.chip.low,
-.chip.none {
+.chip.low {
   color: var(--ink-soft);
   font-weight: 500;
   padding-inline: 0;
@@ -311,11 +284,6 @@ h1 {
   opacity: 0.45;
 }
 
-.pop i.n,
-.popkey i.n {
-  background: var(--risk-none);
-}
-
 .popkey {
   display: flex;
   flex-wrap: wrap;
@@ -361,15 +329,15 @@ select {
 }
 
 select,
-input[type="number"] {
+input[type="date"] {
   border: 1px solid var(--rule);
   background: var(--surface);
   border-radius: var(--radius-control);
   padding: var(--s1) var(--s2);
 }
 
-input[type="number"] {
-  width: 6ch;
+input[type="date"] {
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
@@ -520,11 +488,6 @@ tbody tr.go:focus-visible {
   color: var(--ink-soft);
 }
 
-.ended {
-  font-size: var(--text-xs);
-  color: var(--ink-soft);
-}
-
 .more {
   padding: var(--s3) var(--s4);
   font-size: var(--text-sm);
@@ -596,7 +559,8 @@ tbody tr.go:focus-visible {
   font: 12px var(--font-ui);
 }
 
-.timeline .lbl {
+.timeline .lbl,
+.timeline .marker-rule text {
   fill: var(--ink);
   font-weight: 600;
   paint-order: stroke;
@@ -666,11 +630,6 @@ tbody tr.go:focus-visible {
 
 .timeline .marker-high text {
   fill: var(--risk-high);
-  font-weight: 600;
-}
-
-.timeline .marker-rule text {
-  fill: var(--ink);
   font-weight: 600;
 }
 

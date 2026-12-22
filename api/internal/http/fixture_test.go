@@ -23,15 +23,16 @@ type fxActivity struct {
 }
 
 type fxSession struct {
-	SessionNo, StartDay, DurationS, DepositsN int32
-	DepositsEUR, NetResultEUR                 float64
-	IsNight, IsChase                          bool
+	SessionNo, Day, DurationS, DepositsN int32
+	DepositsEUR, NetResultEUR            float64
+	IsNight, IsChase                     bool
 }
 
 type fxPlayer struct {
 	ID, Operator string
+	FirstDay     int32
 	LastDay      int32
-	Scores       []*float64
+	Scores       map[int32]float64
 	Reasons      map[int32]string
 	Activity     []fxActivity
 	Sessions     []fxSession
@@ -57,9 +58,7 @@ type fixture struct {
 	SkipRanks bool
 }
 
-func sc(v float64) *float64 { return &v }
-
-const defaultCard = `{"model_version":"test-v0","default_day":2,"default_capacity":10}`
+const defaultCard = `{"model_version":"test-v0","day_zero":"2024-01-01","default_day":14}`
 
 func serve(t *testing.T, f *fixture) *apihttp.Server {
 	t.Helper()
@@ -75,7 +74,7 @@ func serve(t *testing.T, f *fixture) *apihttp.Server {
 	if f != nil {
 		seed(t, ctx, pool, f)
 		if !f.SkipRanks {
-			if _, err := store.New(pool).FillDailyRanks(ctx, version(f)); err != nil {
+			if _, err := store.New(pool).FillWeeklyRanks(ctx, version(f)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -106,14 +105,14 @@ func seed(t *testing.T, ctx context.Context, pool *pgxpool.Pool, f *fixture) {
 	exec(`INSERT INTO models (model_version, card, is_active) VALUES ($1, $2::jsonb, true)`, v, card)
 	for _, p := range f.Players {
 		exec(`INSERT INTO operators (code, name) VALUES ($1, $1) ON CONFLICT DO NOTHING`, p.Operator)
-		exec(`INSERT INTO players (player_id, operator_code, last_day, session_count, deposit_count)
-		      VALUES ($1, $2, $3, $4, 0)`, p.ID, p.Operator, p.LastDay, len(p.Sessions))
+		exec(`INSERT INTO players (player_id, operator_code, first_day, last_day, session_count, deposit_count)
+		      VALUES ($1, $2, $3, $4, $5, 0)`, p.ID, p.Operator, p.FirstDay, p.LastDay, len(p.Sessions))
 		for day, score := range p.Scores {
 			reasons := "[]"
-			if r, ok := p.Reasons[int32(day)]; ok {
+			if r, ok := p.Reasons[day]; ok {
 				reasons = r
 			}
-			exec(`INSERT INTO daily_scores (model_version, player_id, day, score, reasons)
+			exec(`INSERT INTO weekly_scores (model_version, player_id, day, score, reasons)
 			      VALUES ($1, $2, $3, $4, $5::jsonb)`, v, p.ID, day, score, reasons)
 		}
 		for _, a := range p.Activity {
@@ -124,10 +123,10 @@ func seed(t *testing.T, ctx context.Context, pool *pgxpool.Pool, f *fixture) {
 				a.ChaseSessionsN, a.NightSessionsN, a.EndBalanceEUR)
 		}
 		for _, s := range p.Sessions {
-			exec(`INSERT INTO sessions (player_id, session_no, start_day, duration_s, deposits_n, deposits_eur,
+			exec(`INSERT INTO sessions (player_id, session_no, day, duration_s, deposits_n, deposits_eur,
 			        net_result_eur, is_night, is_chase)
 			      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-				p.ID, s.SessionNo, s.StartDay, s.DurationS, s.DepositsN, s.DepositsEUR, s.NetResultEUR, s.IsNight, s.IsChase)
+				p.ID, s.SessionNo, s.Day, s.DurationS, s.DepositsN, s.DepositsEUR, s.NetResultEUR, s.IsNight, s.IsChase)
 		}
 		for _, day := range p.Flags {
 			exec(`INSERT INTO rule_flags (player_id, day, rule_id, rule_text)

@@ -1,9 +1,7 @@
 package artifacts
 
 import (
-	"fmt"
 	"math"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -11,17 +9,27 @@ import (
 type pRow struct {
 	PlayerID     string `parquet:"player_id"`
 	OperatorCode string `parquet:"operator_code"`
+	FirstDay     int32  `parquet:"first_day"`
 	LastDay      int32  `parquet:"last_day"`
 	SessionCount int32  `parquet:"session_count"`
 	DepositCount int32  `parquet:"deposit_count"`
 }
 
 type sRow struct {
+	PlayerID string  `parquet:"player_id"`
+	Day      int32   `parquet:"day"`
+	Score    float64 `parquet:"score"`
+	Reasons  string  `parquet:"reasons"`
+}
+
+type sRowNull struct {
 	PlayerID string   `parquet:"player_id"`
 	Day      int32    `parquet:"day"`
 	Score    *float64 `parquet:"score,optional"`
 	Reasons  string   `parquet:"reasons"`
 }
+
+const flagDay = 63
 
 type aRow struct {
 	PlayerID       string   `parquet:"player_id"`
@@ -52,7 +60,7 @@ type aRow32 struct {
 type ssRow struct {
 	PlayerID     string  `parquet:"player_id"`
 	SessionNo    int32   `parquet:"session_no"`
-	StartDay     int32   `parquet:"start_day"`
+	Day          int32   `parquet:"day"`
 	DurationS    int32   `parquet:"duration_s"`
 	DepositsN    int32   `parquet:"deposits_n"`
 	DepositsEUR  float64 `parquet:"deposits_eur"`
@@ -138,15 +146,6 @@ func passes(t *testing.T, edit func(dir string, fo *Folder)) {
 	}
 }
 
-func firstScored(rows []sRow) int {
-	for k, r := range rows {
-		if r.Score != nil {
-			return k
-		}
-	}
-	return -1
-}
-
 func TestValidate_Clean(t *testing.T) {
 	passes(t, func(string, *Folder) {})
 }
@@ -198,49 +197,79 @@ func TestValidate_LastDayTooLarge(t *testing.T) {
 	}, Error{File: FilePlayers, Row: 5, Column: "last_day"})
 }
 
-func dropDays(t *testing.T, dir string, fo *Folder, idx int, days ...int32) {
+func playerWhere(t *testing.T, fo *Folder, ok func(pRow) bool) pRow {
 	t.Helper()
-	id := playerRows(t, fo)[idx].PlayerID
-	var rows []sRow
-	for _, r := range scoreRows(t, fo) {
-		if r.PlayerID == id && slices.Contains(days, r.Day) {
-			continue
+	for _, p := range playerRows(t, fo) {
+		if ok(p) {
+			return p
 		}
-		rows = append(rows, r)
 	}
-	writeFile(t, dir, FileScores, rows)
+	t.Fatal("no such player in the dummy set")
+	return pRow{}
 }
 
-func TestValidate_ScoreGapEnds(t *testing.T) {
-	fo, err := Open(dummy(t))
-	if err != nil {
-		t.Fatal(err)
+func scoreRowOf(t *testing.T, rows []sRow, id string) int {
+	t.Helper()
+	for k, r := range rows {
+		if r.PlayerID == id {
+			return k
+		}
 	}
-	const idx = 16
-	players := playerRows(t, fo)
-	if players[idx].LastDay < 3 {
-		t.Fatal("player 17 needs last_day >= 3")
-	}
-	last := players[idx].LastDay
+	t.Fatal("player has no scores")
+	return 0
+}
+
+func mondayPlayer(p pRow) bool { return p.FirstDay%7 == 0 }
+
+func TestValidate_ScoreDay(t *testing.T) {
+	const (
+		cutoff = "must be divisible by 7"
+		span   = "must be after first_day and at most 7 days after last_day"
+	)
+	anyone := func(pRow) bool { return true }
 	for name, tc := range map[string]struct {
-		drop []int32
-		want int32
+		who  func(pRow) bool
+		day  func(pRow) int32
+		rule string
 	}{
-		"day 0":    {[]int32{0}, 0},
-		"last day": {[]int32{last}, last},
-		"two gaps": {[]int32{1, 3}, 1},
-		"middle":   {[]int32{last / 2}, last / 2},
+		"not a cutoff":                 {anyone, func(pRow) int32 { return 10 }, cutoff},
+		"not a cutoff and too early":   {func(p pRow) bool { return p.FirstDay > 3 }, func(pRow) int32 { return 3 }, cutoff},
+		"first_day":                    {mondayPlayer, func(p pRow) int32 { return p.FirstDay }, span},
+		"before first_day":             {func(p pRow) bool { return p.FirstDay >= 7 }, func(pRow) int32 { return 0 }, span},
+		"more than 7 after last_day":   {anyone, func(p pRow) int32 { return (p.LastDay/7 + 2) * 7 }, span},
+		"negative multiple of 7":       {anyone, func(pRow) int32 { return -7 }, span},
+		"largest multiple of 7 in i32": {anyone, func(pRow) int32 { return math.MaxInt32 / 7 * 7 }, span},
 	} {
 		t.Run(name, func(t *testing.T) {
+			fo, err := Open(dummy(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := playerWhere(t, fo, tc.who)
+			row := scoreRowOf(t, scoreRows(t, fo), p.PlayerID)
 			check(t, func(dir string, fo *Folder) {
-				dropDays(t, dir, fo, idx, tc.drop...)
-			}, Error{File: FileScores, Rule: fmt.Sprintf("player at players.parquet row %d: missing day %d", idx+1, tc.want)})
+				rows := scoreRows(t, fo)
+				rows[row].Day = tc.day(p)
+				writeFile(t, dir, FileScores, rows)
+			}, Error{File: FileScores, Row: row + 1, Column: "day", Rule: tc.rule})
 		})
 	}
 }
 
+func TestValidate_ScoreSevenDaysAfterLastDay(t *testing.T) {
+	passes(t, func(_ string, fo *Folder) {
+		p := playerWhere(t, fo, func(p pRow) bool { return p.LastDay%7 == 0 })
+		for _, r := range scoreRows(t, fo) {
+			if r.PlayerID == p.PlayerID && r.Day == p.LastDay+7 {
+				return
+			}
+		}
+		t.Fatal("no score at last_day + 7")
+	})
+}
+
 func TestValidate_PlayerWithoutScores(t *testing.T) {
-	check(t, func(dir string, fo *Folder) {
+	passes(t, func(dir string, fo *Folder) {
 		id := playerRows(t, fo)[0].PlayerID
 		var rows []sRow
 		for _, r := range scoreRows(t, fo) {
@@ -249,7 +278,29 @@ func TestValidate_PlayerWithoutScores(t *testing.T) {
 			}
 		}
 		writeFile(t, dir, FileScores, rows)
-	}, Error{File: FileScores, Rule: "player at players.parquet row 1: missing day 0"})
+	})
+}
+
+func TestValidate_NullScore(t *testing.T) {
+	check(t, func(dir string, fo *Folder) {
+		r := scoreRows(t, fo)[0]
+		writeFile(t, dir, FileScores, []sRowNull{{r.PlayerID, r.Day, nil, "[]"}})
+	}, Error{File: FileScores, Row: 1, Column: "score", Rule: "must not be null"})
+}
+
+func TestValidate_FirstDay(t *testing.T) {
+	for name, day := range map[string]func(pRow) int32{
+		"negative":       func(pRow) int32 { return -1 },
+		"after last_day": func(p pRow) int32 { return p.LastDay + 1 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			check(t, func(dir string, fo *Folder) {
+				rows := playerRows(t, fo)
+				rows[2].FirstDay = day(rows[2])
+				writeFile(t, dir, FilePlayers, rows)
+			}, Error{File: FilePlayers, Row: 3, Column: "first_day", Rule: "must be between 0 and last_day"})
+		})
+	}
 }
 
 func TestValidate_ScoreRowErrors(t *testing.T) {
@@ -258,8 +309,8 @@ func TestValidate_ScoreRowErrors(t *testing.T) {
 		edit func(*sRow)
 		col  string
 	}{
-		"out of range":       {func(r *sRow) { r.Score = ptr(1.5) }, "score"},
-		"nan":                {func(r *sRow) { r.Score = ptr(math.NaN()) }, "score"},
+		"out of range":       {func(r *sRow) { r.Score = 1.5 }, "score"},
+		"nan":                {func(r *sRow) { r.Score = math.NaN() }, "score"},
 		"not json":           {func(r *sRow) { r.Reasons = "not json" }, "reasons"},
 		"json null":          {func(r *sRow) { r.Reasons = "null" }, "reasons"},
 		"four reasons":       {func(r *sRow) { r.Reasons = "[" + strings.Repeat(one[1:len(one)-1]+",", 3) + one[1:len(one)-1] + "]" }, "reasons"},
@@ -267,16 +318,11 @@ func TestValidate_ScoreRowErrors(t *testing.T) {
 		"weight is a string": {func(r *sRow) { r.Reasons = `[{"code":"a","text":"b","weight":"1"}]` }, "reasons"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fo, err := Open(dummy(t))
-			if err != nil {
-				t.Fatal(err)
-			}
-			row := firstScored(scoreRows(t, fo)) + 1
 			check(t, func(dir string, fo *Folder) {
 				rows := scoreRows(t, fo)
-				tc.edit(&rows[row-1])
+				tc.edit(&rows[0])
 				writeFile(t, dir, FileScores, rows)
-			}, Error{File: FileScores, Row: row, Column: tc.col})
+			}, Error{File: FileScores, Row: 1, Column: tc.col})
 		})
 	}
 }
@@ -286,16 +332,7 @@ func TestValidate_DuplicateScoreDay(t *testing.T) {
 		rows := scoreRows(t, fo)
 		rows[1].Day = rows[0].Day
 		writeFile(t, dir, FileScores, rows)
-	}, Error{File: FileScores, Row: 2, Column: "day"})
-}
-
-func TestValidate_NullScoreWithReasons(t *testing.T) {
-	check(t, func(dir string, fo *Folder) {
-		rows := scoreRows(t, fo)
-		rows[0].Score = nil
-		rows[0].Reasons = `[{"code":"a","text":"b","weight":1}]`
-		writeFile(t, dir, FileScores, rows)
-	}, Error{File: FileScores, Row: 1, Column: "reasons"})
+	}, Error{File: FileScores, Row: 2, Column: "day", Rule: "must be unique per player"})
 }
 
 func TestValidate_UnknownPlayer(t *testing.T) {
@@ -306,12 +343,27 @@ func TestValidate_UnknownPlayer(t *testing.T) {
 	}, Error{File: FileSessions, Row: 1, Column: "player_id"})
 }
 
-func TestValidate_DayAfterLastDay(t *testing.T) {
-	check(t, func(dir string, fo *Folder) {
-		rows := activityRows(t, fo)
-		rows[0].Day = math.MaxInt32
-		writeFile(t, dir, FileActivity, rows)
-	}, Error{File: FileActivity, Row: 1, Column: "day"})
+func TestValidate_DayOutsideHistory(t *testing.T) {
+	const rule = "must be between the player's first_day and last_day"
+	for name, day := range map[string]func(pRow) int32{
+		"before first_day": func(p pRow) int32 { return p.FirstDay - 1 },
+		"after last_day":   func(p pRow) int32 { return p.LastDay + 1 },
+	} {
+		t.Run("activity "+name, func(t *testing.T) {
+			check(t, func(dir string, fo *Folder) {
+				rows := activityRows(t, fo)
+				rows[0].Day = day(playerWhere(t, fo, func(p pRow) bool { return p.PlayerID == rows[0].PlayerID }))
+				writeFile(t, dir, FileActivity, rows)
+			}, Error{File: FileActivity, Row: 1, Column: "day", Rule: rule})
+		})
+		t.Run("session "+name, func(t *testing.T) {
+			check(t, func(dir string, fo *Folder) {
+				rows := sessionRows(t, fo)
+				rows[0].Day = day(playerWhere(t, fo, func(p pRow) bool { return p.PlayerID == rows[0].PlayerID }))
+				writeFile(t, dir, FileSessions, rows)
+			}, Error{File: FileSessions, Row: 1, Column: "day", Rule: rule})
+		})
+	}
 }
 
 func TestValidate_DuplicateActivityDay(t *testing.T) {
@@ -374,14 +426,33 @@ func TestValidate_NegativeDuration(t *testing.T) {
 func TestValidate_DuplicateFlag(t *testing.T) {
 	check(t, func(dir string, fo *Folder) {
 		id := playerRows(t, fo)[0].PlayerID
-		f := fRow{id, 0, "r1", "text"}
+		f := fRow{id, flagDay, "r1", "text"}
 		writeFile(t, dir, FileFlags, []fRow{f, f})
 	}, Error{File: FileFlags, Row: 2, Column: "rule_id"})
 }
 
+func TestValidate_FlagDay(t *testing.T) {
+	const after = "must be after first_day"
+	for name, tc := range map[string]struct {
+		day  func(pRow) int32
+		rule string
+	}{
+		"not a cutoff":     {func(pRow) int32 { return 10 }, "must be divisible by 7"},
+		"first_day":        {func(p pRow) int32 { return p.FirstDay }, after},
+		"before first_day": {func(p pRow) int32 { return p.FirstDay - 7 }, after},
+	} {
+		t.Run(name, func(t *testing.T) {
+			check(t, func(dir string, fo *Folder) {
+				p := playerWhere(t, fo, mondayPlayer)
+				writeFile(t, dir, FileFlags, []fRow{{p.PlayerID, tc.day(p), "r1", "text"}})
+			}, Error{File: FileFlags, Row: 1, Column: "day", Rule: tc.rule})
+		})
+	}
+}
+
 func TestValidate_EmptyRuleText(t *testing.T) {
 	check(t, func(dir string, fo *Folder) {
-		writeFile(t, dir, FileFlags, []fRow{{playerRows(t, fo)[0].PlayerID, 0, "r1", ""}})
+		writeFile(t, dir, FileFlags, []fRow{{playerRows(t, fo)[0].PlayerID, flagDay, "r1", ""}})
 	}, Error{File: FileFlags, Row: 1, Column: "rule_text"})
 }
 
@@ -434,22 +505,17 @@ func TestScan_InvalidUTF8(t *testing.T) {
 
 func TestScan_NULByte(t *testing.T) {
 	check(t, func(dir string, fo *Folder) {
-		writeFile(t, dir, FileFlags, []fRow{{playerRows(t, fo)[0].PlayerID, 0, "r1", "a\x00" + leak}})
+		writeFile(t, dir, FileFlags, []fRow{{playerRows(t, fo)[0].PlayerID, flagDay, "r1", "a\x00" + leak}})
 	}, Error{File: FileFlags, Row: 1, Column: "rule_text", Rule: "must be valid UTF-8 without NUL bytes"})
 }
 
 func reasonsFail(t *testing.T, raw, rule string) {
 	t.Helper()
-	fo, err := Open(dummy(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	row := firstScored(scoreRows(t, fo)) + 1
 	check(t, func(dir string, fo *Folder) {
 		rows := scoreRows(t, fo)
-		rows[row-1].Reasons = raw
+		rows[0].Reasons = raw
 		writeFile(t, dir, FileScores, rows)
-	}, Error{File: FileScores, Row: row, Column: "reasons", Rule: rule})
+	}, Error{File: FileScores, Row: 1, Column: "reasons", Rule: rule})
 }
 
 func TestValidate_ReasonsNULEscape(t *testing.T) {

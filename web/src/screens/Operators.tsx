@@ -5,23 +5,14 @@ import { BandSquares, playersPerSquare } from '../components/BandSquares';
 import { formatCount } from '../format';
 import { useReplayDay } from '../replay/ReplayDay';
 
-const COLUMNS = 9;
+const COLUMNS = 8;
 
 function Strip({ o, per }: { o: OperatorSummary; per: number }) {
-  return (
-    <BandSquares
-      className="pop pop-row"
-      high={o.high}
-      elevated={o.elevated}
-      low={o.low}
-      none={o.insufficient_data}
-      per={per}
-    />
-  );
+  return <BandSquares className="pop pop-row" high={o.high} elevated={o.elevated} low={o.low} per={per} />;
 }
 
 export function OperatorsScreen() {
-  const { day } = useReplayDay();
+  const { day, week, dateOf } = useReplayDay();
   const blind = useSearchParams()[0].get('mode') === 'blind';
   const { data, isError, isPlaceholderData } = useQuery({
     queryKey: ['operators', day],
@@ -36,8 +27,9 @@ export function OperatorsScreen() {
         <div>
           <h1 id="ops-title">Operators</h1>
           <p className="soft">
-            Band counts for each brand as of day {day}. Bands rank all five brands together: high is the group's top
-            10%, elevated the next 10%.{per > 1 && ` Each square is ${per} players.`}
+            Queue for {dateOf(data?.as_of_day ?? day)}. Each operator is ranked on its own: high is the top 5% of its
+            queue, elevated is the rest of the top 20%. A score of 0 is always low.
+            {per > 1 && ` Each square is ${per} players.`}
           </p>
         </div>
       </div>
@@ -58,12 +50,11 @@ export function OperatorsScreen() {
                 <thead>
                   <tr>
                     <th>Operator</th>
-                    <th className="r">Players</th>
+                    <th className="r">In the queue</th>
                     <th>Bands</th>
                     <th className="r">High</th>
                     <th className="r">Elevated</th>
                     <th className="r">Low</th>
-                    <th className="r">Not enough data</th>
                     <th className="r">Also flagged by rules</th>
                     <th className="r">Reviewed</th>
                   </tr>
@@ -72,7 +63,7 @@ export function OperatorsScreen() {
                   {data?.items.map((o) => (
                     <tr key={o.operator_code}>
                       <td>
-                        <Link to={`/?operator=${o.operator_code}&day=${day}${blind ? '&mode=blind' : ''}`}>
+                        <Link to={`/?operator=${o.operator_code}&week=${week}${blind ? '&mode=blind' : ''}`}>
                           {o.operator_code}
                         </Link>
                       </td>
@@ -83,7 +74,6 @@ export function OperatorsScreen() {
                       <td className="r">{formatCount(o.high)}</td>
                       <td className="r">{formatCount(o.elevated)}</td>
                       <td className="r">{formatCount(o.low)}</td>
-                      <td className="r">{formatCount(o.insufficient_data)}</td>
                       <td className="r">{formatCount(o.flagged_by_rules_too)}</td>
                       <td className="r">{formatCount(o.reviewed)}</td>
                     </tr>

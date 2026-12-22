@@ -33,7 +33,7 @@ function Header() {
           {NAV.map((n) => (
             <Link
               key={n.to}
-              to={replay ? `${n.to}?day=${replay.day}${blind ? '&mode=blind' : ''}` : n.to}
+              to={replay ? `${n.to}?week=${replay.week}${blind ? '&mode=blind' : ''}` : n.to}
               aria-current={n.isCurrent(pathname) ? 'page' : undefined}
             >
               {n.label}

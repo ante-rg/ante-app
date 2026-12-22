@@ -51,8 +51,12 @@ func (v *validator) card() error {
 			return cardErr("limits", "must be an array of strings")
 		}
 	}
-	if n, ok := intLit(c["default_capacity"]); !ok || n < 1 || n > 1000 {
-		return cardErr("default_capacity", "must be an integer from 1 to 1000")
+	zero, _ := c["day_zero"].(string)
+	if d, err := time.Parse(time.DateOnly, zero); err != nil || d.Weekday() != time.Monday {
+		return cardErr("day_zero", "must be a Monday as YYYY-MM-DD")
+	}
+	if n, ok := intLit(c["default_day"]); !ok || !v.scored[n] {
+		return cardErr("default_day", "must be a cutoff that has scores")
 	}
 	if t, ok := c["trained_at"]; ok && t != nil {
 		s, isStr := t.(string)

@@ -2,17 +2,19 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useEffect, useId, useState } from 'react';
 import { createReview, getReviews, type Mode, type Outcome, type ReviewCreate } from '../api/client';
 import { outcomeLabel } from '../format';
+import { useReplayDay } from '../replay/ReplayDay';
 
 const OPTIONS: { value: Outcome; hint: string }[] = [
   { value: 'intervention_needed', hint: 'The operator should contact this player.' },
   { value: 'no_concern', hint: 'Activity looks controlled.' },
-  { value: 'not_enough_data', hint: 'Look again later in the replay.' },
+  { value: 'not_enough_data', hint: 'Look again in a later week.' },
 ];
 
-type Props = { playerId: string; day: number; effectiveDay: number; mode?: Mode };
+type Props = { playerId: string; day: number; mode?: Mode };
 
-export function ReviewPanel({ playerId, day, effectiveDay, mode }: Props) {
+export function ReviewPanel({ playerId, day, mode }: Props) {
   const uid = useId();
+  const { dateOf } = useReplayDay();
   const queryClient = useQueryClient();
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [note, setNote] = useState('');
@@ -24,7 +26,7 @@ export function ReviewPanel({ playerId, day, effectiveDay, mode }: Props) {
   const save = useMutation({
     mutationFn: (body: ReviewCreate) => createReview(playerId, body),
     onSuccess: (r) => {
-      setStatus(`Review saved: ${outcomeLabel(r.outcome)}, day ${r.as_of_day}.`);
+      setStatus(`Review saved: ${outcomeLabel(r.outcome)}, ${dateOf(r.as_of_day)}.`);
       setOutcome(null);
       setNote('');
       void queryClient.invalidateQueries({ queryKey: ['reviews', playerId] });
@@ -47,7 +49,7 @@ export function ReviewPanel({ playerId, day, effectiveDay, mode }: Props) {
     <form className="panel" onSubmit={submit} noValidate>
       <div className="panel-h">
         <h2>Your review</h2>
-        <span className="example">Saved with day {effectiveDay}</span>
+        <span className="example">Saved for {dateOf(day)}</span>
       </div>
       <div className="panel-b">
         <fieldset className="opts" aria-label="Outcome" disabled={save.isPending}>
@@ -105,7 +107,7 @@ export function ReviewPanel({ playerId, day, effectiveDay, mode }: Props) {
             <ul>
               {items.map((r) => (
                 <li key={r.id}>
-                  {outcomeLabel(r.outcome)}, day {r.as_of_day}, {r.reviewer}
+                  {outcomeLabel(r.outcome)}, {dateOf(r.as_of_day)}, {r.reviewer}
                   {r.note && <span className="soft"> {r.note}</span>}
                 </li>
               ))}

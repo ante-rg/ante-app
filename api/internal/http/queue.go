@@ -20,7 +20,7 @@ func queueBadRequest(msg string) gen.GetQueue400JSONResponse {
 
 func parseBands(raw *string) ([]string, error) {
 	if raw == nil {
-		return []string{string(gen.High), string(gen.Elevated)}, nil
+		return []string{string(gen.High)}, nil
 	}
 	parts := strings.Split(*raw, ",")
 	for _, b := range parts {
@@ -67,21 +67,13 @@ func (s *Server) GetQueue(ctx context.Context, req gen.GetQueueRequestObject) (g
 	if err != nil {
 		return queueBadRequest(err.Error()), nil
 	}
-	capacity := m.Card.DefaultCapacity
-	if p.Capacity != nil {
-		if *p.Capacity < 1 || *p.Capacity > maxCapacity {
-			return queueBadRequest(fmt.Sprintf("capacity must be between 1 and %d", maxCapacity)), nil
-		}
-		capacity = int32(*p.Capacity)
-	}
-
 	q := store.New(s.DB)
 	c, err := q.QueueCounts(ctx, store.QueueCountsParams{ModelVersion: m.Version, Day: day})
 	if err != nil {
 		return nil, err
 	}
 	rows, err := q.ListQueue(ctx, store.ListQueueParams{
-		ModelVersion: m.Version, Day: day, Bands: bands, Operator: op, ReviewStatus: status, RowLimit: capacity,
+		ModelVersion: m.Version, Day: day, Bands: bands, Operator: op, ReviewStatus: status,
 	})
 	if err != nil {
 		return nil, err
@@ -95,10 +87,10 @@ func (s *Server) GetQueue(ctx context.Context, req gen.GetQueueRequestObject) (g
 		items = append(items, it)
 	}
 
-	out := gen.Queue{AsOfDay: int(day), Items: items, Meta: m.meta(capacity), Mode: gen.QueueMode(gen.GetQueueParamsModeNormal)}
-	high, elevated, low, insuff, pending, newHigh := int(c.High), int(c.Elevated), int(c.Low), int(c.InsufficientData), int(c.PendingReview), int(c.NewHigh)
+	out := gen.Queue{AsOfDay: int(day), Items: items, Meta: m.meta(), Mode: gen.QueueMode(gen.GetQueueParamsModeNormal)}
+	high, elevated, low, pending, newHigh := int(c.High), int(c.Elevated), int(c.Low), int(c.PendingReview), int(c.NewHigh)
 	out.Counts.High, out.Counts.Elevated, out.Counts.Low = &high, &elevated, &low
-	out.Counts.InsufficientData, out.Counts.PendingReview, out.Counts.NewHighSincePreviousDay = &insuff, &pending, &newHigh
+	out.Counts.PendingReview, out.Counts.NewHighSincePreviousWeek = &pending, &newHigh
 	return gen.GetQueue200JSONResponse(out), nil
 }
 
@@ -115,23 +107,18 @@ func (s *Server) blindQueue(ctx context.Context, m activeModel, day int32, op, s
 	}
 	items := make([]gen.QueueItem, 0, len(rows))
 	for _, r := range rows {
-		it := baseItem(r.PlayerID, r.OperatorCode, r.LastDay, day, r.LastOutcome)
+		it := baseItem(r.PlayerID, r.OperatorCode, r.FirstDay, r.LastActiveDay, day, r.LastOutcome)
 		items = append(items, it)
 	}
 	return gen.GetQueue200JSONResponse(gen.Queue{
-		AsOfDay: int(day), Items: items, Meta: m.meta(m.Card.DefaultCapacity), Mode: gen.QueueMode(gen.GetQueueParamsModeBlind),
+		AsOfDay: int(day), Items: items, Meta: m.meta(), Mode: gen.QueueMode(gen.GetQueueParamsModeBlind),
 	}), nil
 }
 
-func baseItem(playerID, operatorCode string, lastDay, day int32, outcome pgtype.Text) gen.QueueItem {
-	eff := min(day, lastDay)
+func baseItem(playerID, operatorCode string, firstDay, lastActiveDay, day int32, outcome pgtype.Text) gen.QueueItem {
 	it := gen.QueueItem{
-		PlayerId: playerID, OperatorCode: operatorCode, EffectiveDay: int(eff), DaysObserved: int(eff) + 1,
-		ReviewStatus: gen.QueueItemReviewStatusPending,
-	}
-	if day > lastDay {
-		last := int(lastDay)
-		it.HistoryEndedOnDay = &last
+		PlayerId: playerID, OperatorCode: operatorCode, DaysObserved: int(day - firstDay),
+		LastActiveDay: dayPtr(lastActiveDay), ReviewStatus: gen.QueueItemReviewStatusPending,
 	}
 	if outcome.Valid {
 		o := gen.Outcome(outcome.String)
@@ -142,22 +129,16 @@ func baseItem(playerID, operatorCode string, lastDay, day int32, outcome pgtype.
 }
 
 func queueItem(r store.ListQueueRow, day int32) (gen.QueueItem, error) {
-	band := gen.Band(r.Band)
-	it := baseItem(r.PlayerID, r.OperatorCode, r.LastDay, day, r.LastOutcome)
-	it.Band = &band
+	it := baseItem(r.PlayerID, r.OperatorCode, r.FirstDay, r.LastActiveDay, day, r.LastOutcome)
+	it.Band = new(gen.Band(r.Band))
+	it.Rank, it.RankOf = new(int(r.Rank)), new(int(r.QueueSize))
+	it.Score = &r.Score
 	it.FlaggedByRules = &r.Flagged
-	if r.Rank.Valid {
-		rank := int(r.Rank.Int32)
-		it.Rank = &rank
-	}
-	if r.Score.Valid {
-		it.Score = &r.Score.Float32
-	}
 	var trend []*float32
 	if err := json.Unmarshal(r.Trend, &trend); err != nil {
 		return it, fmt.Errorf("decode trend: %w", err)
 	}
-	it.ScoreTrend30d = &trend
+	it.ScoreTrend = &trend
 	if r.Reasons != nil {
 		var reasons []gen.Reason
 		if err := json.Unmarshal(r.Reasons, &reasons); err != nil {

@@ -2,12 +2,12 @@ import { scaleLinear } from '@visx/scale';
 import { Bar, LinePath } from '@visx/shape';
 import { useId } from 'react';
 import type { TimelineDay, TimelineScore } from '../api/client';
-import { formatEur } from '../format';
+import { calendarTicks, formatDay, formatEur } from '../format';
 
 export type TimelineProps = {
   playerId: string;
   day: number;
-  historyEndedOnDay: number | null;
+  dayZero: string;
   firstHighDay: number | null;
   firstRuleDay: number | null;
   scores?: TimelineScore[];
@@ -22,14 +22,11 @@ const B_TOP = 136;
 const B_BOT = 146;
 const D_TOP = 190;
 const D_BOT = 312;
-const HEIGHT = D_BOT + 40;
+const HEIGHT = D_BOT + 28;
 const MIN_DAYS = 30;
 const MIN_DEP_MAX = 200;
-const LABEL_DROP_GAP = 120;
 const LABEL_DROP = 14;
-const END_ANCHOR_X = 904;
-
-const xTickStep = (day: number) => (day <= 80 ? 10 : day <= 200 ? 20 : 50);
+const END_ANCHOR_X = 830;
 
 function roundAxisMax(max: number): number {
   const half = Math.max(max, MIN_DEP_MAX) / 2;
@@ -38,10 +35,9 @@ function roundAxisMax(max: number): number {
   return 2 * step * magnitude;
 }
 
-function range(to: number, step: number) {
-  const out: number[] = [];
-  for (let t = 0; t <= to; t += step) out.push(t);
-  return out;
+function weekRuns(scores: TimelineScore[]) {
+  const starts = scores.flatMap((s, i) => (i === 0 || s.day - scores[i - 1].day !== 7 ? [i] : []));
+  return starts.map((start, n) => scores.slice(start, starts[n + 1]));
 }
 
 export function TimelineLegend({ blind }: { blind?: boolean }) {
@@ -77,17 +73,11 @@ export function TimelineLegend({ blind }: { blind?: boolean }) {
   );
 }
 
-export function Timeline({
-  playerId,
-  day,
-  historyEndedOnDay,
-  firstHighDay,
-  firstRuleDay,
-  scores,
-  days,
-}: TimelineProps) {
+export function Timeline({ playerId, day, dayZero, firstHighDay, firstRuleDay, scores, days }: TimelineProps) {
   const id = useId();
-  const x = scaleLinear({ domain: [-0.5, Math.max(day, MIN_DAYS) + 0.5], range: [X0, X1] });
+  const from = Math.min(days[0]?.day ?? day, day - MIN_DAYS);
+  const x = scaleLinear({ domain: [from, day], range: [X0, X1] });
+  const date = (d: number) => formatDay(dayZero, d);
   const ys = scaleLinear({ domain: [0, 1], range: [S_BOT, S_TOP] });
   const bars = days.filter((d) => (d.deposits_eur ?? 0) > 0);
   const maxEur = Math.max(0, ...bars.map((d) => d.deposits_eur ?? 0));
@@ -95,15 +85,12 @@ export function Timeline({
   const yd = scaleLinear({ domain: [0, depMax], range: [D_BOT, D_TOP] });
   const step = x(1) - x(0);
   const barW = Math.max(1.2, step * 0.7);
-  const cutX = x(day + 0.5);
-  const cutAnchor = day === 0 ? 'start' : cutX >= END_ANCHOR_X ? 'end' : 'middle';
-  const dropRule =
-    firstHighDay !== null && firstRuleDay !== null && Math.abs(x(firstRuleDay) - x(firstHighDay)) < LABEL_DROP_GAP;
+  const span = `for player ${playerId} from ${date(from)} to ${date(day)}.`;
   const desc = scores
-    ? `Score and deposits per day for player ${playerId} from day 0 to day ${day}. ` +
-      `${firstHighDay === null ? 'Not in the high band.' : `High band from day ${firstHighDay}.`} ` +
-      `${firstRuleDay === null ? 'No fixed rule.' : `First fixed rule on day ${firstRuleDay}.`}`
-    : `Deposits per day for player ${playerId} from day 0 to day ${day}.`;
+    ? `Score and deposits per day ${span} ` +
+      `${firstHighDay === null ? 'Not in the high band.' : `High band from ${date(firstHighDay)}.`} ` +
+      `${firstRuleDay === null ? 'No fixed rule.' : `First fixed rule on ${date(firstRuleDay)}.`}`
+    : `Deposits per day ${span}`;
 
   const top = scores ? S_TOP : D_TOP - 40;
   return (
@@ -136,17 +123,19 @@ export function Timeline({
             </text>
           ))}
           <line className="axis" x1={X0} y1={S_BOT} x2={X1} y2={S_BOT} />
-          <LinePath
-            className="score-line"
-            data={scores}
-            defined={(s) => s.score !== null}
-            x={(s) => x(s.day)}
-            y={(s) => ys(s.score ?? 0)}
-          />
-          {scores.map((s, i) =>
-            s.score !== null && scores[i - 1]?.score == null && scores[i + 1]?.score == null ? (
-              <circle key={s.day} className="score-dot" r={3} cx={x(s.day)} cy={ys(s.score)} fill="currentColor" />
-            ) : null,
+          {weekRuns(scores).map((run) =>
+            run.length === 1 ? (
+              <circle
+                key={run[0].day}
+                className="score-dot"
+                r={3}
+                cx={x(run[0].day)}
+                cy={ys(run[0].score)}
+                fill="currentColor"
+              />
+            ) : (
+              <LinePath key={run[0].day} className="score-line" data={run} x={(s) => x(s.day)} y={(s) => ys(s.score)} />
+            ),
           )}
           <text x={X0 - 8} y={(B_TOP + B_BOT) / 2 + 4} textAnchor="end">
             Band
@@ -156,8 +145,8 @@ export function Timeline({
               <rect
                 key={s.day}
                 className={`band-cell ${s.band}`}
-                x={x(s.day - 0.5)}
-                width={step}
+                x={x(Math.max(from, s.day - 7))}
+                width={x(s.day) - x(Math.max(from, s.day - 7))}
                 y={B_TOP}
                 height={B_BOT - B_TOP}
               />
@@ -177,20 +166,17 @@ export function Timeline({
         <Bar
           key={d.day}
           className={(d.chase_sessions_n ?? 0) > 0 ? 'dep chase' : 'dep'}
-          x={x(d.day) - barW / 2}
+          x={Math.max(X0, Math.min(x(d.day + 0.5) - barW / 2, X1 - barW))}
           width={barW}
           y={yd(d.deposits_eur ?? 0)}
           height={D_BOT - yd(d.deposits_eur ?? 0)}
         />
       ))}
-      {range(day, xTickStep(day)).map((t) => (
-        <text key={t} x={x(t)} y={D_BOT + 18} textAnchor="middle">
-          {t}
+      {calendarTicks(dayZero, from, day).map((t) => (
+        <text key={t.day} x={x(t.day)} y={D_BOT + 18} textAnchor="middle">
+          {t.label}
         </text>
       ))}
-      <text x={X1} y={D_BOT + 36} textAnchor="end">
-        Day since first activity
-      </text>
       {firstHighDay !== null && (
         <g className="marker-high">
           <line x1={x(firstHighDay)} y1={S_TOP - 6} x2={x(firstHighDay)} y2={D_BOT} />
@@ -199,7 +185,7 @@ export function Timeline({
             y={S_TOP - 6}
             textAnchor={x(firstHighDay) >= END_ANCHOR_X ? 'end' : 'start'}
           >
-            High from day {firstHighDay}
+            High from {date(firstHighDay)}
           </text>
         </g>
       )}
@@ -208,10 +194,10 @@ export function Timeline({
           <line x1={x(firstRuleDay)} y1={S_TOP - 6} x2={x(firstRuleDay)} y2={D_BOT} />
           <text
             x={x(firstRuleDay) + (x(firstRuleDay) >= END_ANCHOR_X ? -5 : 5)}
-            y={S_TOP - 6 + (dropRule ? LABEL_DROP : 0)}
+            y={S_TOP - 6 + (firstHighDay === null ? 0 : LABEL_DROP)}
             textAnchor={x(firstRuleDay) >= END_ANCHOR_X ? 'end' : 'start'}
           >
-            First rule, day {firstRuleDay}
+            First rule, {date(firstRuleDay)}
           </text>
         </g>
       )}
@@ -219,9 +205,9 @@ export function Timeline({
         Deposits per day
       </text>
       <g className="cutoff">
-        <line x1={cutX} y1={top - 14} x2={cutX} y2={D_BOT} />
-        <text x={cutX} y={top - 20} textAnchor={cutAnchor}>
-          {historyEndedOnDay === null ? `Day ${day}` : `History ends on day ${historyEndedOnDay}`}
+        <line x1={X1} y1={top - 14} x2={X1} y2={D_BOT} />
+        <text x={X1} y={top - 20} textAnchor="end">
+          {date(day)}
         </text>
       </g>
     </svg>

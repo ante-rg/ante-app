@@ -14,11 +14,7 @@ import (
 
 func reviewFixture() *fixture {
 	f := queueFixture()
-	sx := fxPlayer{ID: "SX", Operator: "P1", LastDay: 2, Reasons: map[int32]string{}}
-	for d := 0; d <= 2; d++ {
-		sx.Scores = append(sx.Scores, sc(0.1))
-	}
-	f.Players = append(f.Players, sx)
+	f.Players = append(f.Players, fxPlayer{ID: "SX", Operator: "P1", LastDay: 2})
 	return f
 }
 
@@ -50,11 +46,11 @@ func post(t *testing.T, s *apihttp.Server, player, body string) (*httptest.Respo
 
 func TestCreateReview_Saves(t *testing.T) {
 	s := serve(t, reviewFixture())
-	rec, b := post(t, s, "S01", reviewBody(4, "no_concern", "looks fine", "normal"))
+	rec, b := post(t, s, "A01", reviewBody(14, "no_concern", "looks fine", "normal"))
 	if rec.Code != 201 {
 		t.Fatalf("code = %d %v", rec.Code, b)
 	}
-	if b["player_id"] != "S01" || b["as_of_day"] != float64(4) || b["outcome"] != "no_concern" ||
+	if b["player_id"] != "A01" || b["as_of_day"] != float64(14) || b["outcome"] != "no_concern" ||
 		b["note"] != "looks fine" || b["reviewer"] != "rg@example.com" || b["blind"] != false ||
 		b["model_version"] != "test-v0" {
 		t.Fatalf("body = %v", b)
@@ -67,17 +63,17 @@ func TestCreateReview_Saves(t *testing.T) {
 	}
 }
 
-func TestCreateReview_ClampsToLastDay(t *testing.T) {
+func TestCreateReview_KeepsRequestedCutoff(t *testing.T) {
 	s := serve(t, reviewFixture())
-	rec, b := post(t, s, "SX", reviewBody(5, "no_concern", "", "normal"))
-	if rec.Code != 201 || b["as_of_day"] != float64(2) {
+	rec, b := post(t, s, "SX", reviewBody(21, "no_concern", "", "normal"))
+	if rec.Code != 201 || b["as_of_day"] != float64(21) {
 		t.Fatalf("code = %d %v", rec.Code, b)
 	}
 }
 
 func TestCreateReview_Blind(t *testing.T) {
 	s := serve(t, reviewFixture())
-	rec, b := post(t, s, "S01", reviewBody(4, "no_concern", "", "blind"))
+	rec, b := post(t, s, "A01", reviewBody(14, "no_concern", "", "blind"))
 	if rec.Code != 201 || b["blind"] != true {
 		t.Fatalf("code = %d %v", rec.Code, b)
 	}
@@ -85,7 +81,7 @@ func TestCreateReview_Blind(t *testing.T) {
 
 func TestCreateReview_BlankNoteIsNull(t *testing.T) {
 	s := serve(t, reviewFixture())
-	rec, b := post(t, s, "S01", reviewBody(4, "no_concern", "   ", "normal"))
+	rec, b := post(t, s, "A01", reviewBody(14, "no_concern", "   ", "normal"))
 	if v, ok := b["note"]; rec.Code != 201 || (ok && v != nil) {
 		t.Fatalf("code = %d %v", rec.Code, b)
 	}
@@ -94,15 +90,16 @@ func TestCreateReview_BlankNoteIsNull(t *testing.T) {
 func TestCreateReview_Invalid(t *testing.T) {
 	s := serve(t, reviewFixture())
 	for name, body := range map[string]string{
-		"outcome":   reviewBody(4, "bad", "", "normal"),
-		"mode":      reviewBody(4, "no_concern", "", "x"),
-		"day":       reviewBody(6, "no_concern", "", "normal"),
-		"long note": reviewBody(4, "no_concern", strings.Repeat("é", 2001), "normal"),
+		"outcome":   reviewBody(14, "bad", "", "normal"),
+		"mode":      reviewBody(14, "no_concern", "", "x"),
+		"day":       reviewBody(28, "no_concern", "", "normal"),
+		"not a day": reviewBody(15, "no_concern", "", "normal"),
+		"long note": reviewBody(14, "no_concern", strings.Repeat("é", 2001), "normal"),
 		"no day":    `{"outcome":"no_concern","mode":"normal"}`,
 		"null day":  `{"as_of_day":null,"outcome":"no_concern","mode":"normal"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			rec, b := post(t, s, "S01", body)
+			rec, b := post(t, s, "A01", body)
 			if rec.Code != 422 || b["code"] != "invalid" {
 				t.Fatalf("code = %d %v", rec.Code, b)
 			}
@@ -112,7 +109,7 @@ func TestCreateReview_Invalid(t *testing.T) {
 
 func TestCreateReview_NoteAt2000(t *testing.T) {
 	s := serve(t, reviewFixture())
-	rec, b := post(t, s, "S01", reviewBody(4, "no_concern", strings.Repeat("é", 2000), "normal"))
+	rec, b := post(t, s, "A01", reviewBody(14, "no_concern", strings.Repeat("é", 2000), "normal"))
 	if rec.Code != 201 {
 		t.Fatalf("code = %d %v", rec.Code, b)
 	}
@@ -120,7 +117,7 @@ func TestCreateReview_NoteAt2000(t *testing.T) {
 
 func TestCreateReview_UnknownPlayer(t *testing.T) {
 	s := serve(t, reviewFixture())
-	rec, b := post(t, s, "NOPE", reviewBody(4, "no_concern", "", "normal"))
+	rec, b := post(t, s, "NOPE", reviewBody(14, "no_concern", "", "normal"))
 	if rec.Code != 404 || b["code"] != "not_found" {
 		t.Fatalf("code = %d %v", rec.Code, b)
 	}
@@ -128,7 +125,7 @@ func TestCreateReview_UnknownPlayer(t *testing.T) {
 
 func TestCreateReview_NoActiveModel(t *testing.T) {
 	s := serve(t, nil)
-	rec, b := post(t, s, "S01", reviewBody(4, "no_concern", "", "normal"))
+	rec, b := post(t, s, "A01", reviewBody(14, "no_concern", "", "normal"))
 	if rec.Code != 404 || b["code"] != "no_active_model" {
 		t.Fatalf("code = %d %v", rec.Code, b)
 	}
@@ -139,13 +136,13 @@ func TestListReviews_DayCutAndOrder(t *testing.T) {
 	for _, r := range []struct {
 		day     int
 		outcome string
-	}{{2, "no_concern"}, {4, "intervention_needed"}, {3, "not_enough_data"}} {
-		if rec, b := post(t, s, "S01", reviewBody(r.day, r.outcome, "", "normal")); rec.Code != 201 {
+	}{{7, "no_concern"}, {21, "intervention_needed"}, {14, "not_enough_data"}} {
+		if rec, b := post(t, s, "A01", reviewBody(r.day, r.outcome, "", "normal")); rec.Code != 201 {
 			t.Fatalf("post: %d %v", rec.Code, b)
 		}
 	}
 	outcomes := func(day int) []any {
-		rec, b := send(t, s, http.MethodGet, "/api/v1/players/S01/reviews?as_of_day="+strconv.Itoa(day), "", "rg@example.com")
+		rec, b := send(t, s, http.MethodGet, "/api/v1/players/A01/reviews?as_of_day="+strconv.Itoa(day), "", "rg@example.com")
 		if rec.Code != 200 {
 			t.Fatalf("code = %d %v", rec.Code, b)
 		}
@@ -159,21 +156,21 @@ func TestListReviews_DayCutAndOrder(t *testing.T) {
 		}
 		return got
 	}
-	if got := outcomes(3); len(got) != 2 || got[0] != "not_enough_data" || got[1] != "no_concern" {
-		t.Fatalf("day 3 = %v", got)
+	if got := outcomes(14); len(got) != 2 || got[0] != "not_enough_data" || got[1] != "no_concern" {
+		t.Fatalf("day 14 = %v", got)
 	}
-	if got := outcomes(1); len(got) != 0 {
-		t.Fatalf("day 1 = %v", got)
+	if got := outcomes(7); len(got) != 1 {
+		t.Fatalf("day 7 = %v", got)
 	}
 }
 
 func TestListReviews_Errors(t *testing.T) {
 	s := serve(t, reviewFixture())
-	rec, b := send(t, s, http.MethodGet, "/api/v1/players/NOPE/reviews?as_of_day=3", "", "rg@example.com")
+	rec, b := send(t, s, http.MethodGet, "/api/v1/players/NOPE/reviews?as_of_day=14", "", "rg@example.com")
 	if rec.Code != 404 {
 		t.Fatalf("unknown: %d %v", rec.Code, b)
 	}
-	rec, b = send(t, s, http.MethodGet, "/api/v1/players/S01/reviews?as_of_day=99", "", "rg@example.com")
+	rec, b = send(t, s, http.MethodGet, "/api/v1/players/A01/reviews?as_of_day=99", "", "rg@example.com")
 	if rec.Code != 400 || b["code"] != "bad_request" {
 		t.Fatalf("day: %d %v", rec.Code, b)
 	}

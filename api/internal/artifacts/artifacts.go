@@ -11,7 +11,7 @@ import (
 
 const (
 	FilePlayers  = "players.parquet"
-	FileScores   = "daily_scores.parquet"
+	FileScores   = "weekly_scores.parquet"
 	FileActivity = "daily_activity.parquet"
 	FileSessions = "sessions.parquet"
 	FileFlags    = "rule_flags.parquet"
@@ -59,12 +59,12 @@ func b(n string) col    { return col{name: n, kind: kBool} }
 func (c col) null() col { c.nullable = true; return c }
 
 var (
-	colsPlayers  = []col{s("player_id"), s("operator_code"), i("last_day"), i("session_count"), i("deposit_count")}
-	colsScores   = []col{s("player_id"), i("day"), f("score").null(), s("reasons")}
+	colsPlayers  = []col{s("player_id"), s("operator_code"), i("first_day"), i("last_day"), i("session_count"), i("deposit_count")}
+	colsScores   = []col{s("player_id"), i("day"), f("score"), s("reasons")}
 	colsActivity = []col{s("player_id"), i("day"), i("deposits_n"), f("deposits_eur"), i("sessions_n"),
 		f("play_minutes"), f("net_result_eur"), i("chase_sessions_n"), i("night_sessions_n"),
 		f("end_balance_eur").null()}
-	colsSessions = []col{s("player_id"), i("session_no"), i("start_day"), i("duration_s"), i("deposits_n"),
+	colsSessions = []col{s("player_id"), i("session_no"), i("day"), i("duration_s"), i("deposits_n"),
 		f("deposits_eur"), f("net_result_eur"), b("is_night"), b("is_chase")}
 	colsFlags  = []col{s("player_id"), i("day"), s("rule_id"), s("rule_text")}
 	colsSample = []col{s("player_id"), s("source"), i("position")}
