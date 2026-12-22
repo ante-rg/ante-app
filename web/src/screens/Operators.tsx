@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
 import { getOperators, type OperatorSummary } from '../api/client';
 import { BandSquares, playersPerSquare } from '../components/BandSquares';
+import { formatCount } from '../format';
 import { useReplayDay } from '../replay/ReplayDay';
 
 const COLUMNS = 9;
@@ -75,16 +76,16 @@ export function OperatorsScreen() {
                           {o.operator_code}
                         </Link>
                       </td>
-                      <td className="r">{o.players}</td>
+                      <td className="r">{formatCount(o.players)}</td>
                       <td>
                         <Strip o={o} per={per} />
                       </td>
-                      <td className="r">{o.high}</td>
-                      <td className="r">{o.elevated}</td>
-                      <td className="r">{o.low}</td>
-                      <td className="r">{o.insufficient_data}</td>
-                      <td className="r">{o.flagged_by_rules_too}</td>
-                      <td className="r">{o.reviewed}</td>
+                      <td className="r">{formatCount(o.high)}</td>
+                      <td className="r">{formatCount(o.elevated)}</td>
+                      <td className="r">{formatCount(o.low)}</td>
+                      <td className="r">{formatCount(o.insufficient_data)}</td>
+                      <td className="r">{formatCount(o.flagged_by_rules_too)}</td>
+                      <td className="r">{formatCount(o.reviewed)}</td>
                     </tr>
                   ))}
                   {!data && (

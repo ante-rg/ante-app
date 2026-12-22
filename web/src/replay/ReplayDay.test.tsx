@@ -8,21 +8,21 @@ describe('ReplayDayProvider', () => {
   it('uses default_day and leaves the URL alone when there is no day', async () => {
     mockApi(ok);
     const { router } = renderApp('/');
-    expect(await screen.findByRole('status')).toHaveTextContent('12');
+    expect(await screen.findByRole('textbox', { name: 'Go to day' })).toHaveValue('12');
     expect(router.state.location.search).toBe('');
   });
 
   it('clamps a day above max_day and corrects the URL', async () => {
     mockApi(ok);
     const { router } = renderApp('/?day=999');
-    expect(await screen.findByRole('status')).toHaveTextContent('30');
+    expect(await screen.findByRole('textbox', { name: 'Go to day' })).toHaveValue('30');
     expect(router.state.location.search).toBe('?day=30');
   });
 
   it('falls back to default_day for a non-number', async () => {
     mockApi(ok);
     renderApp('/?day=abc');
-    expect(await screen.findByRole('status')).toHaveTextContent('12');
+    expect(await screen.findByRole('textbox', { name: 'Go to day' })).toHaveValue('12');
   });
 
   it('setDay keeps the other params', async () => {
@@ -35,7 +35,7 @@ describe('ReplayDayProvider', () => {
   it('setDay keeps the router state', async () => {
     mockApi(ok);
     const { router } = renderApp('/');
-    await screen.findByRole('status');
+    await screen.findByRole('textbox', { name: 'Go to day' });
     await act(() => router.navigate('/players/S01?day=7', { state: { queueSearch: '?band=high' } }));
     fireEvent.change(await screen.findByLabelText('Data as of day'), { target: { value: '9' } });
     expect(router.state.location.search).toBe('?day=9');
@@ -66,7 +66,7 @@ describe('ReplayDayProvider', () => {
   it('keeps the day on nav links and marks the queue current on a player route', async () => {
     mockApi(ok);
     renderApp('/players/S01?day=7');
-    await screen.findByRole('status');
+    await screen.findByRole('textbox', { name: 'Go to day' });
     const link = screen.getByRole('link', { name: 'Review queue', current: 'page' });
     expect(link).toHaveAttribute('href', '/?day=7');
   });

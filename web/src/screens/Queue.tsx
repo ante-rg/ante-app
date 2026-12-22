@@ -5,7 +5,7 @@ import { getQueue, type Queue, type QueueItem } from '../api/client';
 import { BandChip } from '../components/BandChip';
 import { BandSquares, playersPerSquare } from '../components/BandSquares';
 import { Sparkline } from '../components/Sparkline';
-import { outcomeLabel } from '../format';
+import { formatCount, outcomeLabel } from '../format';
 import { useReplayDay } from '../replay/ReplayDay';
 
 const OPERATORS = ['P1', 'P2', 'P3', 'P4', 'P5'];
@@ -33,22 +33,20 @@ function Population({ counts, day }: { counts: Queue['counts']; day: number }) {
   return (
     <div className="panel panel-b">
       <div className="panel-h-row">
-        <h2>All {total} players by band</h2>
-        <span className="example">
-          {per === 1 ? 'Each square is one player' : `Each square is ${per} players`}, ordered by score.
-        </span>
+        <h2>All {formatCount(total)} players by band</h2>
+        <span className="example">{per === 1 ? 'Each square is one player' : `Each square is ${per} players`}</span>
       </div>
       <BandSquares className="pop" high={high} elevated={elevated} low={low} none={none} per={per} />
       <div className="popkey">
         {groups.map((g) => (
           <span key={g.cls}>
             <i className={g.cls} />
-            <strong>{g.n}</strong> {g.label}
+            <strong>{formatCount(g.n)}</strong> {g.label}
           </span>
         ))}
         {day > 0 && fresh !== undefined && (
           <span className="soft">
-            <strong>{fresh}</strong> entered high since day {day - 1}
+            <strong>{formatCount(fresh)}</strong> entered high since day {day - 1}
           </span>
         )}
       </div>
@@ -79,10 +77,8 @@ function Row({ item, day, blind, blindCase }: { item: QueueItem; day: number; bl
   const band = item.band ?? 'insufficient_data';
   const dayCell = (
     <td className="r">
+      {item.history_ended_on_day != null && <span className="ended">History ended </span>}
       {item.effective_day}
-      {item.history_ended_on_day != null && (
-        <span className="ended">History ends on day {item.history_ended_on_day}</span>
-      )}
     </td>
   );
   const reviewCell = (
@@ -106,7 +102,7 @@ function Row({ item, day, blind, blindCase }: { item: QueueItem; day: number; bl
         </>
       ) : (
         <>
-          <td className="r">{item.rank ?? ''}</td>
+          <td className="r">{item.rank == null ? '' : formatCount(item.rank)}</td>
           <td className="pid">{item.player_id}</td>
           <td>{item.operator_code}</td>
           <td>
@@ -174,9 +170,9 @@ export function QueueScreen() {
         <div>
           <h1 id="q-title">Review queue</h1>
           <p className="soft">
-            {data && !blind ? `${playerTotal(data.counts)} players` : 'Players'} from 5 operators, each shown {day}{' '}
-            {day === 1 ? 'day' : 'days'} after their first activity. Players whose history is shorter are shown at their
-            last day.
+            {data && !blind ? `${formatCount(playerTotal(data.counts))} players` : 'Players'} from 5 operators, each
+            shown {day} {day === 1 ? 'day' : 'days'} after their first activity. Players whose history is shorter are
+            shown at their last day.
             {blind ? null : ' The score is a relative priority for human review, not a diagnosis.'}
           </p>
         </div>

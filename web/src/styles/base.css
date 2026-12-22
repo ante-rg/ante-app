@@ -8,11 +8,16 @@ h1,
 h2,
 h3 {
   margin: 0;
+  font-weight: 600;
   text-wrap: balance;
 }
 
 p {
   margin: 0;
+}
+
+strong {
+  font-weight: 600;
 }
 
 body {
@@ -55,9 +60,8 @@ a {
 }
 
 .mark {
-  font-weight: 700;
+  font-weight: 600;
   font-size: var(--text-lg);
-  letter-spacing: 0.02em;
   display: flex;
   align-items: center;
   gap: var(--s2);
@@ -74,7 +78,7 @@ a {
 }
 
 .nav a {
-  padding: 6px 10px;
+  padding: var(--s1) var(--s2);
   border-radius: var(--radius-control);
   color: var(--ink-soft);
   text-decoration: none;
@@ -88,6 +92,7 @@ a {
 
 .nav a[aria-current="page"] {
   color: var(--ink);
+  border-radius: 0;
   box-shadow: inset 0 -2px 0 var(--ink);
 }
 
@@ -104,14 +109,24 @@ a {
   font-size: var(--text-sm);
 }
 
+.replay .soft {
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
 .replay input[type="range"] {
   width: 220px;
   accent-color: var(--action);
 }
 
-.replay output {
-  min-width: 3.5ch;
-  font-weight: 700;
+.replay .day {
+  width: 7ch;
+  padding: var(--s1) var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  text-align: right;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
@@ -120,7 +135,7 @@ a {
   background: var(--surface);
   color: var(--ink);
   border-radius: var(--radius-control);
-  padding: 6px 12px;
+  padding: var(--s1) var(--s3);
   cursor: pointer;
   font: inherit;
   font-weight: 500;
@@ -187,11 +202,11 @@ main {
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s2);
   border-radius: var(--radius-chip);
-  padding: 1px 10px;
+  padding: 0 var(--s3);
   font-size: var(--text-sm);
-  font-weight: 700;
+  font-weight: 600;
   white-space: nowrap;
   border: 1.5px solid transparent;
   line-height: 1.5;
@@ -221,7 +236,7 @@ main {
 }
 
 .spark .end {
-  fill: var(--risk-high);
+  fill: currentColor;
 }
 
 h1 {
@@ -237,7 +252,7 @@ h1 {
 }
 
 .qhead p {
-  max-width: 62ch;
+  max-width: 88ch;
 }
 
 .panel-b {
@@ -262,7 +277,7 @@ h1 {
 
 .pop {
   display: grid;
-  grid-template-columns: repeat(50, 1fr);
+  grid-template-columns: repeat(100, 1fr);
   gap: 2px;
   margin-top: var(--s3);
 }
@@ -312,7 +327,7 @@ h1 {
 .popkey span {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s2);
 }
 
 .popkey i {
@@ -327,7 +342,7 @@ h1 {
   flex-wrap: wrap;
   gap: var(--s3) var(--s5);
   align-items: center;
-  padding: var(--s4);
+  padding: var(--s3) var(--s4);
   border-bottom: 1px solid var(--rule);
 }
 
@@ -350,7 +365,7 @@ input[type="number"] {
   border: 1px solid var(--rule);
   background: var(--surface);
   border-radius: var(--radius-control);
-  padding: 5px 8px;
+  padding: var(--s1) var(--s2);
 }
 
 input[type="number"] {
@@ -419,7 +434,7 @@ input[type="number"] {
 .seg button {
   border: 0;
   background: var(--surface);
-  padding: 5px 10px;
+  padding: var(--s1) var(--s3);
   cursor: pointer;
   font-size: var(--text-sm);
 }
@@ -452,7 +467,7 @@ table {
 
 th,
 td {
-  padding: 10px var(--s4);
+  padding: var(--s2) var(--s4);
   text-align: left;
   border-bottom: 1px solid var(--rule);
   vertical-align: middle;
@@ -462,7 +477,7 @@ td {
 
 th {
   font-size: var(--text-sm);
-  font-weight: 700;
+  font-weight: 500;
   color: var(--ink-soft);
 }
 
@@ -474,6 +489,10 @@ th.r {
 td.reason {
   white-space: normal;
   min-width: 320px;
+}
+
+tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 tbody tr.go {
@@ -490,7 +509,7 @@ tbody tr.go:focus-visible {
 }
 
 .pid {
-  font-weight: 700;
+  font-weight: 500;
 }
 
 .status-ok {
@@ -502,7 +521,6 @@ tbody tr.go:focus-visible {
 }
 
 .ended {
-  display: block;
   font-size: var(--text-xs);
   color: var(--ink-soft);
 }
@@ -512,9 +530,14 @@ tbody tr.go:focus-visible {
   font-size: var(--text-sm);
 }
 
+.tablewrap + .more {
+  border-top: 1px solid var(--rule);
+}
+
 @media (max-width: 900px) {
   .pop {
-    grid-template-columns: repeat(25, 1fr);
+    grid-template-columns: repeat(50, 1fr);
+    gap: 1px;
   }
 
   .switch {
@@ -533,7 +556,7 @@ tbody tr.go:focus-visible {
 .tl-legend span {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s2);
 }
 
 .sw {
@@ -543,8 +566,7 @@ tbody tr.go:focus-visible {
   border-radius: 1px;
 }
 
-.sw.high,
-.sw.chase {
+.sw.high {
   background: var(--risk-high);
 }
 
@@ -556,6 +578,10 @@ tbody tr.go:focus-visible {
 .sw.dep {
   background: var(--ink-soft);
   opacity: 0.55;
+}
+
+.sw.chase {
+  background: var(--ink);
 }
 
 .timeline {
@@ -572,7 +598,18 @@ tbody tr.go:focus-visible {
 
 .timeline .lbl {
   fill: var(--ink);
-  font-weight: 700;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 6px;
+}
+
+.timeline .gap {
+  fill: var(--sunken);
+}
+
+.timeline .gap.model {
+  fill: var(--risk-high-tint);
 }
 
 .timeline .axis,
@@ -611,7 +648,7 @@ tbody tr.go:focus-visible {
 }
 
 .timeline .dep.chase {
-  fill: var(--risk-high);
+  fill: var(--ink);
   opacity: 1;
 }
 
@@ -629,12 +666,12 @@ tbody tr.go:focus-visible {
 
 .timeline .marker-high text {
   fill: var(--risk-high);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .timeline .marker-rule text {
   fill: var(--ink);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .panel-h {
@@ -647,7 +684,7 @@ tbody tr.go:focus-visible {
 }
 
 .panel-h h2 {
-  font-size: var(--text-lg);
+  font-size: var(--text-md);
 }
 
 .crumb {
@@ -658,48 +695,66 @@ tbody tr.go:focus-visible {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--s4) var(--s6);
-  align-items: end;
+  align-items: start;
 }
 
 #c-title {
   font-size: var(--text-xl);
-  letter-spacing: 0.01em;
 }
 
 .scorebox {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s4);
+  justify-content: flex-end;
+  gap: var(--s1) var(--s3);
+  max-width: 320px;
 }
 
 .scorebox-caption {
   flex-basis: 100%;
+  text-align: right;
 }
 
 .score {
-  font-size: var(--text-num);
-  font-weight: 700;
-  line-height: 1;
+  font-size: var(--text-xl);
+  font-weight: 600;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
 
 .lead {
+  padding: var(--s5) var(--s4) var(--s2);
+}
+
+.claim {
+  font-size: var(--text-claim);
+  font-weight: 500;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+.lead-days {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s2) var(--s6);
-  padding: var(--s3) var(--s4);
-  border-left: 4px solid var(--risk-high);
-  background: var(--risk-high-tint);
+  gap: var(--s1) var(--s4);
+  margin-top: var(--s2);
+  color: var(--ink-soft);
+}
+
+.lead-days strong {
+  color: var(--ink);
 }
 
 .lead strong {
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .grid2 {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
   gap: var(--s5);
+  align-items: start;
 }
 
 .reasons {
@@ -712,7 +767,7 @@ tbody tr.go:focus-visible {
 
 .reasons li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 120px 3.5ch;
+  grid-template-columns: minmax(0, 1fr) 120px 5ch;
   gap: var(--s3);
   align-items: center;
   padding: var(--s3) 0;
@@ -721,6 +776,11 @@ tbody tr.go:focus-visible {
 
 .reasons li:last-child {
   border-bottom: 0;
+}
+
+.reasons li > :last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .wbar {
@@ -739,7 +799,7 @@ tbody tr.go:focus-visible {
 .rules {
   margin-top: var(--s4);
   padding-top: var(--s3);
-  border-top: 1px dashed var(--rule);
+  border-top: 1px solid var(--rule);
   font-size: var(--text-sm);
 }
 
@@ -751,7 +811,15 @@ tbody tr.go:focus-visible {
 @media (max-width: 900px) {
   .grid2,
   .case-h {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .scorebox {
+    justify-content: flex-start;
+  }
+
+  .scorebox-caption {
+    text-align: left;
   }
 }
 
@@ -770,9 +838,16 @@ tbody tr.go:focus-visible {
   align-items: flex-start;
   border: 1px solid var(--rule);
   border-radius: var(--radius-control);
-  padding: var(--s3);
+  padding: var(--s2) var(--s3);
   cursor: pointer;
   background: var(--surface);
+  font-size: var(--text-sm);
+}
+
+.opt > span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s2);
 }
 
 .opt:hover {
@@ -790,14 +865,13 @@ tbody tr.go:focus-visible {
 }
 
 .opt small {
-  display: block;
   color: var(--ink-soft);
-  font-size: var(--text-sm);
+  font-size: inherit;
 }
 
 .review-note {
   width: 100%;
-  min-height: 84px;
+  min-height: 64px;
   border: 1px solid var(--rule);
   border-radius: var(--radius-control);
   background: var(--surface);
@@ -818,7 +892,7 @@ tbody tr.go:focus-visible {
 .history {
   margin-top: var(--s4);
   padding-top: var(--s3);
-  border-top: 1px dashed var(--rule);
+  border-top: 1px solid var(--rule);
   font-size: var(--text-sm);
 }
 
@@ -838,13 +912,19 @@ tbody tr.go:focus-visible {
 }
 
 .about-sec {
-  padding: var(--s4);
+  display: grid;
+  grid-template-columns: 240px minmax(0, 72ch);
+  gap: var(--s2) var(--s6);
+  padding: var(--s5) var(--s4);
   white-space: pre-line;
 }
 
+.about-sec + .about-sec {
+  border-top: 1px solid var(--rule);
+}
+
 .about-sec h2 {
-  font-size: var(--text-lg);
-  margin: 0 0 var(--s2);
+  font-size: var(--text-md);
 }
 
 .about-sec ul {
@@ -860,10 +940,16 @@ tbody tr.go:focus-visible {
 
 .about-sec caption {
   text-align: left;
-  font-weight: 700;
+  font-weight: 600;
   padding: var(--s3) 0 var(--s2);
 }
 
 .about-sec th[scope="row"] {
   color: var(--ink);
+}
+
+@media (max-width: 900px) {
+  .about-sec {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

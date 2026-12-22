@@ -5,9 +5,9 @@ import { ApiError, getPlayer, getTimeline, type PlayerCase } from '../api/client
 import { BandChip } from '../components/BandChip';
 import { ReviewPanel } from '../components/ReviewPanel';
 import { Timeline, TimelineLegend } from '../components/Timeline';
-import { formatEur } from '../format';
+import { formatCount, formatEur } from '../format';
 import { useReplayDay } from '../replay/ReplayDay';
-import { leadParts } from './lead';
+import { type LeadPart, leadParts } from './lead';
 
 type CrumbState = { queueSearch?: string } | null;
 
@@ -20,6 +20,29 @@ function Crumb({ id, day, blind }: { id: string; day: number; blind: boolean }) 
     <p className="crumb">
       <Link to={`/?${q}`}>Review queue</Link> <span className="soft">/ {id}</span>
     </p>
+  );
+}
+
+function Lead({ parts }: { parts: LeadPart[] }) {
+  const [claim, ...rest] = parts.length === 3 ? [parts[2], parts[0], parts[1]] : parts;
+  return (
+    <div className="lead">
+      <p className="claim">
+        {claim.before.replace(/\.$/, '')}
+        {claim.bold && <strong>{claim.bold}</strong>}
+      </p>
+      {rest.length > 0 && (
+        <p className="lead-days">
+          {rest.map((part) => (
+            <span key={part.before}>
+              {part.before}
+              {part.bold && <strong>{part.bold}</strong>}
+              {part.after}
+            </span>
+          ))}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -125,8 +148,8 @@ export function PlayerCaseScreen() {
         <div>
           <h1 id="c-title">Player {p.player_id}</h1>
           <p className="soft">
-            Operator {p.operator_code}. Day {e}. {p.sessions_to_date} sessions and {p.deposits_to_date} deposits so far,{' '}
-            {formatEur(p.deposits_eur_to_date ?? 0)} deposited.
+            Operator {p.operator_code}. Day {e}. {formatCount(p.sessions_to_date)} sessions and{' '}
+            {formatCount(p.deposits_to_date)} deposits so far, {formatEur(p.deposits_eur_to_date ?? 0)} deposited.
             {p.history_ended_on_day != null && ` History ends on day ${p.history_ended_on_day}.`}
           </p>
         </div>
@@ -138,7 +161,7 @@ export function PlayerCaseScreen() {
                 <span className="score">{p.score.toFixed(2)}</span>
                 {p.rank != null && (
                   <span className="soft">
-                    Rank {p.rank} of {p.rank_of}
+                    Rank {formatCount(p.rank)} of {formatCount(p.rank_of ?? 0)}
                   </span>
                 )}
               </>
@@ -148,21 +171,17 @@ export function PlayerCaseScreen() {
         )}
       </div>
 
-      {!blind && (
-        <div className="lead">
-          {leadParts(p.first_high_day ?? null, p.first_rule_flag_day ?? null, e, p.history_ended_on_day != null).map(
-            (part) => (
-              <span key={part.before + (part.bold ?? '')} className={part.soft ? 'soft' : undefined}>
-                {part.before}
-                {part.bold && <strong>{part.bold}</strong>}
-                {part.after}
-              </span>
-            ),
-          )}
-        </div>
-      )}
-
       <div className="panel">
+        {!blind && (
+          <Lead
+            parts={leadParts(
+              p.first_high_day ?? null,
+              p.first_rule_flag_day ?? null,
+              e,
+              p.history_ended_on_day != null,
+            )}
+          />
+        )}
         <div className="panel-h">
           <h2>Activity from day 0 to day {e}</h2>
           <TimelineLegend blind={blind} />

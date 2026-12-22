@@ -1,4 +1,4 @@
-export type LeadPart = { before: string; bold?: string; after: string; soft?: boolean };
+export type LeadPart = { before: string; bold?: string; after: string };
 
 const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
 
@@ -16,10 +16,7 @@ export function leadParts(
     const head: LeadPart = { before: `Not in the high band yet on day ${day}.`, after: '' };
     if (firstRule !== null) return [head, rule];
     if (historyEnded) return [head];
-    return [
-      head,
-      { before: 'Move the replay forward to see when the model flags this player.', after: '', soft: true },
-    ];
+    return [head, { before: 'Move the replay forward to see when the model flags this player.', after: '' }];
   }
   const model: LeadPart = { before: 'Model flagged high on ', bold: `day ${firstHigh}`, after: '.' };
   if (firstRule === null) return [model, rule];

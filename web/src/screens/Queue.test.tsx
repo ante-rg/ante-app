@@ -94,7 +94,7 @@ describe('QueueScreen', () => {
     expect(r1).toHaveTextContent('0.91');
     expect(r1).toHaveTextContent('R1');
     expect(r1).toHaveTextContent('Also flagged');
-    expect(rowOf('Open case S02')).toHaveTextContent('History ends on day 5');
+    expect(rowOf('Open case S02')).toHaveTextContent('History ended 5');
     const s20 = rowOf('Open case S20');
     expect(s20).toHaveTextContent('Not enough data');
     expect(s20.querySelector('svg')).toBeNull();
@@ -437,7 +437,7 @@ describe('QueueScreen', () => {
       const rows = screen.getAllByRole('row').slice(1);
       expect(rows[0].querySelectorAll('td')[0]).toHaveTextContent('1');
       expect(rows[1].querySelectorAll('td')[0]).toHaveTextContent('2');
-      expect(rows[0]).toHaveTextContent('History ends on day 5');
+      expect(rows[0]).toHaveTextContent('History ended 5');
       expect(rows[0]).toHaveTextContent('To review');
       expect(rows[1]).toHaveTextContent('Not enough data');
       expect(screen.queryByRole('button', { name: 'High' })).toBeNull();

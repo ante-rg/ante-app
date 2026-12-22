@@ -173,7 +173,7 @@ describe('PlayerCaseScreen', () => {
     expect(screen.getByText('0.91')).toBeInTheDocument();
     expect(screen.getByText('Rank 1 of 100')).toBeInTheDocument();
     expect(screen.getByText('Relative priority for review')).toBeInTheDocument();
-    expect(screen.getByText(/Model flagged high on/)).toHaveTextContent('Model flagged high on day 4.');
+    expect(screen.getByText(/Model flagged high on/)).toHaveTextContent('Model flagged high on day 4');
     expect(await screen.findByRole('heading', { name: 'Activity from day 0 to day 12' })).toBeInTheDocument();
     expect(document.querySelector('svg[role=img]')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Why this player is flagged' })).toBeInTheDocument();
@@ -182,6 +182,16 @@ describe('PlayerCaseScreen', () => {
     expect(document.querySelector('.wbar span')).toHaveStyle({ width: '46%' });
     expect(document.querySelector('.grid2 > .panel .reasons')).toBeInTheDocument();
     expect(screen.getByText('Deposits over 2,000 € in 30 days, first fired on day 9')).toBeInTheDocument();
+  });
+
+  it('leads with how much earlier the model was when both days are known', async () => {
+    api({ first_high_day: 4, first_rule_flag_day: 9 });
+    renderApp('/players/S01?day=12');
+    await screen.findByText(/Operator P3/);
+    expect(document.querySelector('.claim')?.textContent).toBe('The model was 5 days earlier');
+    expect(document.querySelector('.lead-days')?.textContent).toBe(
+      'Model flagged high on day 4.First fixed rule fired on day 9.',
+    );
   });
 
   it('renders the review panel', async () => {

@@ -79,9 +79,9 @@ function Metrics({ card }: { card: ModelCard }) {
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="panel about-sec">
+    <section className="about-sec">
       <h2>{title}</h2>
-      {children}
+      <div>{children}</div>
     </section>
   );
 }
@@ -104,36 +104,38 @@ export function AboutScreen() {
     body = (
       <>
         {data.synthetic && <p className="about-note">Synthetic data. These numbers say nothing about gambling harm.</p>}
-        <Section title="What the score means">
-          <p>{data.summary}</p>
-        </Section>
-        <Section title="How the label is defined">
-          <p>{data.label_definition}</p>
-        </Section>
-        <Section title="Intended use">
-          <p>{data.intended_use}</p>
-        </Section>
-        <Section title="Model and rules compared">
-          <Metrics card={data} />
-        </Section>
-        <Section title="Known limits">
-          {data.limits.length === 0 ? (
-            <p className="soft">None listed.</p>
-          ) : (
-            <ul>
-              {data.limits.map((l, i) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: static list, limits may repeat
-                <li key={i}>{l}</li>
-              ))}
-            </ul>
-          )}
-        </Section>
-        <Section title="Data protection">
-          <p>{data.data_protection}</p>
-        </Section>
-        <Section title="Ethical risks">
-          <p>{data.ethical_risks}</p>
-        </Section>
+        <div className="panel">
+          <Section title="What the score means">
+            <p>{data.summary}</p>
+          </Section>
+          <Section title="How the label is defined">
+            <p>{data.label_definition}</p>
+          </Section>
+          <Section title="Intended use">
+            <p>{data.intended_use}</p>
+          </Section>
+          <Section title="Model and rules compared">
+            <Metrics card={data} />
+          </Section>
+          <Section title="Known limits">
+            {data.limits.length === 0 ? (
+              <p className="soft">None listed.</p>
+            ) : (
+              <ul>
+                {data.limits.map((l, i) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: static list, limits may repeat
+                  <li key={i}>{l}</li>
+                ))}
+              </ul>
+            )}
+          </Section>
+          <Section title="Data protection">
+            <p>{data.data_protection}</p>
+          </Section>
+          <Section title="Ethical risks">
+            <p>{data.ethical_risks}</p>
+          </Section>
+        </div>
         <p className="soft">Model {data.model_version}</p>
       </>
     );

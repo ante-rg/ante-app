@@ -74,6 +74,26 @@ describe('Timeline', () => {
     expect(setup().querySelector('.marker-rule text')?.textContent).toBe('First rule, day 3');
   });
 
+  it('shades the days between the two markers, and nothing when one is missing or both match', () => {
+    expect(setup().querySelector('rect.gap')).toHaveClass('model');
+    expect(setup({ firstHighDay: 3, firstRuleDay: 2 }).querySelector('rect.gap')).not.toHaveClass('model');
+    expect(setup({ firstRuleDay: null }).querySelector('rect.gap')).toBeNull();
+    expect(setup({ firstHighDay: 3, firstRuleDay: 3 }).querySelector('rect.gap')).toBeNull();
+  });
+
+  it.each([
+    [0, '200 €'],
+    [300, '400 €'],
+    [4750, '5,000 €'],
+    [5001, '10,000 €'],
+    [11312, '20,000 €'],
+  ])('rounds the deposit axis for a %i € day up to %s', (eur, top) => {
+    const labels = [...setup({ days: [{ day: 1, deposits_eur: eur }] }).querySelectorAll('text')].map(
+      (t) => t.textContent,
+    );
+    expect(labels).toContain(top);
+  });
+
   it('describes the data in desc', () => {
     expect(setup().querySelector('desc')?.textContent).toBe(
       'Score and deposits per day for player S01 from day 0 to day 4. High band from day 2. First fixed rule on day 3.',
