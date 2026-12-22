@@ -20,7 +20,6 @@
   --risk-elevated: #9a6414;    /* ochre */
   --risk-elevated-tint: #f6ecda;
   --risk-low: #8a93a6;
-  --risk-none: #d7dde6;        /* insufficient data, inactive */
 
   /* type */
   --font-ui: "Atkinson Hyperlegible Next", "Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif;
@@ -45,7 +44,7 @@
     --action: #8fb0e8; --on-action: #0f1a2e;
     --risk-high: #e48b98; --risk-high-tint: #3a1d25; --on-risk-high: #2a0d14;
     --risk-elevated: #dcac58; --risk-elevated-tint: #34291a;
-    --risk-low: #7c869a; --risk-none: #2a3445;
+    --risk-low: #7c869a;
     color-scheme: dark;
   }
 }
@@ -54,6 +53,6 @@
   --action: #8fb0e8; --on-action: #0f1a2e;
   --risk-high: #e48b98; --risk-high-tint: #3a1d25; --on-risk-high: #2a0d14;
   --risk-elevated: #dcac58; --risk-elevated-tint: #34291a;
-  --risk-low: #7c869a; --risk-none: #2a3445;
+  --risk-low: #7c869a;
   color-scheme: dark;
 }

@@ -119,7 +119,7 @@ var cases = map[string]func(t *testing.T) error{
 	"null across row groups": func(t *testing.T) error {
 		rows := make([]playerI64, 100)
 		for k := range rows {
-			rows[k] = playerI64{ptr(leak), ptr("P1"), ptr(int64(k)), ptr(int64(1)), ptr(int64(1))}
+			rows[k] = playerI64{ptr(leak), ptr("P1"), ptr(int64(0)), ptr(int64(k)), ptr(int64(1)), ptr(int64(1))}
 		}
 		rows[72].LastDay = nil
 		fo := openWith(t, FilePlayers, rows, parquet.MaxRowsPerRowGroup(50))
@@ -130,7 +130,7 @@ var cases = map[string]func(t *testing.T) error{
 func playersI64(n int, edit func(*playerI64)) []playerI64 {
 	rows := make([]playerI64, 100)
 	for k := range rows {
-		rows[k] = playerI64{ptr(leak), ptr("P1"), ptr(int64(k)), ptr(int64(1)), ptr(int64(1))}
+		rows[k] = playerI64{ptr(leak), ptr("P1"), ptr(int64(0)), ptr(int64(k)), ptr(int64(1)), ptr(int64(1))}
 	}
 	edit(&rows[n-1])
 	return rows
@@ -184,7 +184,7 @@ func TestScan_Int64AndOptionalAccepted(t *testing.T) {
 	ds := fakeartifacts.Generate(1)
 	rows := make([]playerI64, len(ds.Players))
 	for k, p := range ds.Players {
-		rows[k] = playerI64{ptr(p.ID), ptr(p.Operator), ptr(int64(p.LastDay)), ptr(int64(p.SessionCount)), ptr(int64(p.DepositCount))}
+		rows[k] = playerI64{ptr(p.ID), ptr(p.Operator), ptr(int64(p.FirstDay)), ptr(int64(p.LastDay)), ptr(int64(p.SessionCount)), ptr(int64(p.DepositCount))}
 	}
 	fo := openWith(t, FilePlayers, rows)
 	var got []Player
@@ -195,7 +195,7 @@ func TestScan_Int64AndOptionalAccepted(t *testing.T) {
 		t.Fatalf("got %d rows", len(got))
 	}
 	for k, p := range ds.Players {
-		if got[k] != (Player{p.ID, p.Operator, p.LastDay, p.SessionCount, p.DepositCount}) {
+		if got[k] != (Player{p.ID, p.Operator, p.FirstDay, p.LastDay, p.SessionCount, p.DepositCount}) {
 			t.Fatalf("row %d differs: %+v", k+1, got[k])
 		}
 	}

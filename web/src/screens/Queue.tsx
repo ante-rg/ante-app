@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { type KeyboardEvent, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { getQueue, type Queue, type QueueItem } from '../api/client';
 import { BandChip } from '../components/BandChip';
@@ -9,34 +9,41 @@ import { formatCount, outcomeLabel } from '../format';
 import { useReplayDay } from '../replay/ReplayDay';
 
 const OPERATORS = ['P1', 'P2', 'P3', 'P4', 'P5'];
-const MAX_CAPACITY = 1000;
-
-function parseCapacity(s: string): number | null {
-  const n = Number(s);
-  return /^\d+$/.test(s) && n >= 1 && n <= MAX_CAPACITY ? n : null;
-}
 
 function playerTotal(c: Queue['counts']): number {
-  return (c.high ?? 0) + (c.elevated ?? 0) + (c.low ?? 0) + (c.insufficient_data ?? 0);
+  return (c.high ?? 0) + (c.elevated ?? 0) + (c.low ?? 0);
 }
 
-function Population({ counts, day }: { counts: Queue['counts']; day: number }) {
-  const { high = 0, elevated = 0, low = 0, insufficient_data: none = 0, new_high_since_previous_day: fresh } = counts;
+const playerNoun = (n: number) => (n === 1 ? 'player' : 'players');
+
+function emptyText(blind: boolean, operator?: string, reviewStatus?: string): string {
+  if (!operator && !reviewStatus) {
+    return blind ? 'No review sample to show for this week.' : 'No players in the queue for this week.';
+  }
+  if (reviewStatus || blind) return 'No players match these filters. Choose "All operators" or another review status.';
+  return 'No players match these filters. Choose "All operators" or another band.';
+}
+
+function Population({ counts, asOf }: { counts: Queue['counts']; asOf: number }) {
+  const { minDay, dateOf } = useReplayDay();
+  const { high = 0, elevated = 0, low = 0, new_high_since_previous_week: fresh } = counts;
   const groups = [
     { cls: 'h', n: high, label: 'high' },
     { cls: 'e', n: elevated, label: 'elevated' },
     { cls: 'l', n: low, label: 'low' },
-    { cls: 'n', n: none, label: 'not enough data' },
   ];
   const total = playerTotal(counts);
+  if (total === 0) return null;
   const per = playersPerSquare(total);
   return (
     <div className="panel panel-b">
       <div className="panel-h-row">
-        <h2>All {formatCount(total)} players by band</h2>
+        <h2>
+          All {formatCount(total)} {playerNoun(total)} in the queue by band, all operators
+        </h2>
         <span className="example">{per === 1 ? 'Each square is one player' : `Each square is ${per} players`}</span>
       </div>
-      <BandSquares className="pop" high={high} elevated={elevated} low={low} none={none} per={per} />
+      <BandSquares className="pop" high={high} elevated={elevated} low={low} per={per} />
       <div className="popkey">
         {groups.map((g) => (
           <span key={g.cls}>
@@ -44,9 +51,9 @@ function Population({ counts, day }: { counts: Queue['counts']; day: number }) {
             <strong>{formatCount(g.n)}</strong> {g.label}
           </span>
         ))}
-        {day > 0 && fresh !== undefined && (
+        {asOf > minDay && fresh !== undefined && (
           <span className="soft">
-            <strong>{formatCount(fresh)}</strong> entered high since day {day - 1}
+            <strong>{formatCount(fresh)}</strong> entered high since {dateOf(asOf - 7)}
           </span>
         )}
       </div>
@@ -54,11 +61,12 @@ function Population({ counts, day }: { counts: Queue['counts']; day: number }) {
   );
 }
 
-function Row({ item, day, blind, blindCase }: { item: QueueItem; day: number; blind: boolean; blindCase?: number }) {
+function Row({ item, blind, blindCase }: { item: QueueItem; blind: boolean; blindCase?: number }) {
+  const { week, dateOf } = useReplayDay();
   const navigate = useNavigate();
   const { search } = useLocation();
   const open = () =>
-    navigate(`/players/${encodeURIComponent(item.player_id)}?day=${day}${blind ? '&mode=blind' : ''}`, {
+    navigate(`/players/${encodeURIComponent(item.player_id)}?week=${week}${blind ? '&mode=blind' : ''}`, {
       state: { queueSearch: search },
     });
   const onKeyDown = (e: KeyboardEvent<HTMLTableRowElement>) => {
@@ -74,13 +82,7 @@ function Row({ item, day, blind, blindCase }: { item: QueueItem; day: number; bl
     e.preventDefault();
     to.focus();
   };
-  const band = item.band ?? 'insufficient_data';
-  const dayCell = (
-    <td className="r">
-      {item.history_ended_on_day != null && <span className="ended">History ended </span>}
-      {item.effective_day}
-    </td>
-  );
+  const activeCell = <td className="r">{item.last_active_day != null && dateOf(item.last_active_day)}</td>;
   const reviewCell = (
     <td>
       {item.last_outcome ? (
@@ -97,22 +99,22 @@ function Row({ item, day, blind, blindCase }: { item: QueueItem; day: number; bl
           <td>{blindCase}</td>
           <td className="pid">{item.player_id}</td>
           <td>{item.operator_code}</td>
-          {dayCell}
+          {activeCell}
           {reviewCell}
         </>
       ) : (
         <>
-          <td className="r">{item.rank == null ? '' : formatCount(item.rank)}</td>
+          <td className="r">
+            {item.rank != null && item.rank_of != null && `${formatCount(item.rank)} of ${formatCount(item.rank_of)}`}
+          </td>
           <td className="pid">{item.player_id}</td>
           <td>{item.operator_code}</td>
-          <td>
-            <BandChip band={band} />
-          </td>
+          <td>{item.band && <BandChip band={item.band} />}</td>
           <td className="r">{item.score == null ? '' : item.score.toFixed(2)}</td>
-          <td>{item.score_trend_30d && <Sparkline values={item.score_trend_30d} />}</td>
+          <td>{item.score_trend && <Sparkline values={item.score_trend} />}</td>
           <td className="reason">{item.main_reason}</td>
           <td>{item.flagged_by_rules ? 'Also flagged' : <span className="soft">Not flagged</span>}</td>
-          {dayCell}
+          {activeCell}
           {reviewCell}
         </>
       )}
@@ -121,17 +123,14 @@ function Row({ item, day, blind, blindCase }: { item: QueueItem; day: number; bl
 }
 
 export function QueueScreen() {
-  const { day, replay } = useReplayDay();
+  const { day, dateOf } = useReplayDay();
   const [params, setParams] = useSearchParams();
-  const defaultCapacity = replay.meta.capacity;
   const rawOperator = params.get('operator');
   const operator = OPERATORS.find((o) => o === rawOperator);
-  const band = params.get('band') === 'high' ? 'high' : 'high,elevated';
+  const band = params.get('band') === 'high,elevated' ? 'high,elevated' : 'high';
   const rawReview = params.get('review');
   const reviewStatus = rawReview === 'pending' || rawReview === 'reviewed' ? rawReview : undefined;
-  const capacity = parseCapacity(params.get('capacity') ?? '') ?? undefined;
   const blind = params.get('mode') === 'blind';
-  const [draft, setDraft] = useState<string | null>(null);
 
   const setParam = (key: string, value: string | null) =>
     setParams(
@@ -145,24 +144,18 @@ export function QueueScreen() {
     );
 
   const { data, isError, isPlaceholderData } = useQuery({
-    queryKey: ['queue', day, operator, blind ? undefined : band, blind ? undefined : capacity, reviewStatus, blind],
+    queryKey: ['queue', day, operator, blind ? undefined : band, reviewStatus, blind],
     queryFn: ({ signal }) =>
       getQueue(
         blind
           ? { asOfDay: day, operator, reviewStatus, mode: 'blind' }
-          : { asOfDay: day, operator, band, capacity, reviewStatus },
+          : { asOfDay: day, operator, band, reviewStatus },
         signal,
       ),
     placeholderData: (prev, prevQuery) =>
-      prevQuery && prevQuery.queryKey[6] === blind && (prevQuery.queryKey[1] as number) <= day ? prev : undefined,
+      prevQuery && prevQuery.queryKey[5] === blind && (prevQuery.queryKey[1] as number) <= day ? prev : undefined,
   });
-  const invalidDraft = draft !== null && parseCapacity(draft) === null;
-
-  const onCapacity = (text: string) => {
-    setDraft(text);
-    const n = parseCapacity(text);
-    setParam('capacity', n === null || n === defaultCapacity ? null : String(n));
-  };
+  const shown = data?.as_of_day ?? day;
 
   return (
     <section className="screen" aria-labelledby="q-title">
@@ -170,15 +163,20 @@ export function QueueScreen() {
         <div>
           <h1 id="q-title">Review queue</h1>
           <p className="soft">
-            {data && !blind ? `${formatCount(playerTotal(data.counts))} players` : 'Players'} from 5 operators, each
-            shown {day} {day === 1 ? 'day' : 'days'} after their first activity. Players whose history is shorter are
-            shown at their last day.
-            {blind ? null : ' The score is a relative priority for human review, not a diagnosis.'}
+            {blind ? (
+              `The fixed review sample, shown with data from before ${dateOf(shown)}.`
+            ) : (
+              <>
+                {data ? `${formatCount(playerTotal(data.counts))} ${playerNoun(playerTotal(data.counts))}` : 'Players'}{' '}
+                from 5 operators in the queue for {dateOf(shown)}. Each operator has its own queue. The score is a
+                relative priority for human review, not a diagnosis.
+              </>
+            )}
           </p>
         </div>
       </div>
 
-      {data && !blind && <Population counts={data.counts} day={day} />}
+      {data && !blind && <Population counts={data.counts} asOf={data.as_of_day} />}
 
       <div className="panel">
         <div className="filters">
@@ -195,11 +193,15 @@ export function QueueScreen() {
             <div className="field">
               Band
               <fieldset className="seg" aria-label="Band">
-                <button type="button" aria-pressed={band === 'high,elevated'} onClick={() => setParam('band', null)}>
-                  High and elevated
-                </button>
-                <button type="button" aria-pressed={band === 'high'} onClick={() => setParam('band', 'high')}>
+                <button type="button" aria-pressed={band === 'high'} onClick={() => setParam('band', null)}>
                   High
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={band === 'high,elevated'}
+                  onClick={() => setParam('band', 'high,elevated')}
+                >
+                  High and elevated
                 </button>
               </fieldset>
             </div>
@@ -226,21 +228,6 @@ export function QueueScreen() {
               </button>
             </fieldset>
           </div>
-          {!blind && (
-            <label className="field" htmlFor="top">
-              Show top
-              <input
-                id="top"
-                type="number"
-                min={1}
-                max={MAX_CAPACITY}
-                value={draft ?? capacity ?? defaultCapacity}
-                onChange={(e) => onCapacity(e.target.value)}
-                aria-invalid={invalidDraft || undefined}
-                onBlur={() => setDraft(null)}
-              />
-            </label>
-          )}
           <label className="switch" id="blindlbl">
             <button
               type="button"
@@ -278,7 +265,7 @@ export function QueueScreen() {
                       <th>Case</th>
                       <th>Player</th>
                       <th>Operator</th>
-                      <th className="r">Day shown</th>
+                      <th className="r">Last active</th>
                       <th>Your review</th>
                     </tr>
                   ) : (
@@ -288,23 +275,17 @@ export function QueueScreen() {
                       <th>Operator</th>
                       <th>Band</th>
                       <th className="r">Score</th>
-                      <th>Last 30 days</th>
+                      <th>Last 12 weeks</th>
                       <th>Main reason</th>
                       <th>Rules</th>
-                      <th className="r">Day shown</th>
+                      <th className="r">Last active</th>
                       <th>Review</th>
                     </tr>
                   )}
                 </thead>
                 <tbody>
                   {data?.items.map((item, i) => (
-                    <Row
-                      key={item.player_id}
-                      item={item}
-                      day={day}
-                      blind={blind}
-                      blindCase={blind ? i + 1 : undefined}
-                    />
+                    <Row key={item.player_id} item={item} blind={blind} blindCase={blind ? i + 1 : undefined} />
                   ))}
                   {!data && (
                     <tr>
@@ -316,11 +297,7 @@ export function QueueScreen() {
                   {data?.items.length === 0 && (
                     <tr>
                       <td colSpan={blind ? 5 : 10} className="soft">
-                        {blind && !operator && !reviewStatus
-                          ? 'No review sample is loaded for this model.'
-                          : reviewStatus || blind
-                            ? 'No players match these filters. Choose "All operators" or another review status.'
-                            : 'No players match these filters. Choose "All operators" or another band.'}
+                        {emptyText(blind, operator, reviewStatus)}
                       </td>
                     </tr>
                   )}
@@ -334,8 +311,7 @@ export function QueueScreen() {
             )}
             {data && !blind && (
               <p className="more soft">
-                {data.items.length} {data.items.length === 1 ? 'player' : 'players'} shown. Top {data.meta.capacity} by
-                review capacity.
+                {data.items.length} {playerNoun(data.items.length)} shown.
               </p>
             )}
           </>

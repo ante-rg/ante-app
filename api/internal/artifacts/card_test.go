@@ -48,7 +48,7 @@ func baseCard(t *testing.T) []byte {
 
 func checkCard(raw []byte) error {
 	ops := map[string]bool{"P1": true, "P2": true, "P3": true, "P4": true, "P5": true}
-	return (&validator{fo: &Folder{Card: raw}, ops: ops}).card()
+	return (&validator{fo: &Folder{Card: raw}, ops: ops, scored: map[int]bool{119: true}}).card()
 }
 
 func mapEdit(t *testing.T, raw []byte, edit func(map[string]any)) []byte {
@@ -74,7 +74,11 @@ func wantCardErr(t *testing.T, raw []byte, column, rule string) {
 }
 
 func TestValidate_Card(t *testing.T) {
-	const text = "must be a non-empty string"
+	const (
+		text   = "must be a non-empty string"
+		monday = "must be a Monday as YYYY-MM-DD"
+		scored = "must be a cutoff that has scores"
+	)
 	set := func(k string, v any) func(map[string]any) { return func(c map[string]any) { c[k] = v } }
 	del := func(k string) func(map[string]any) { return func(c map[string]any) { delete(c, k) } }
 	setM := func(k string, v any) func(map[string]any) {
@@ -94,10 +98,14 @@ func TestValidate_Card(t *testing.T) {
 		{"empty summary", set("summary", ""), "summary", text},
 		{"limits string", set("limits", "x"), "limits", "must be an array of strings"},
 		{"limits number", set("limits", []any{1}), "limits", "must be an array of strings"},
-		{"no capacity", del("default_capacity"), "default_capacity", "must be an integer from 1 to 1000"},
-		{"capacity 0", set("default_capacity", 0), "default_capacity", "must be an integer from 1 to 1000"},
-		{"capacity 1001", set("default_capacity", 1001), "default_capacity", "must be an integer from 1 to 1000"},
-		{"capacity 2.5", set("default_capacity", 2.5), "default_capacity", "must be an integer from 1 to 1000"},
+		{"no day_zero", del("day_zero"), "day_zero", monday},
+		{"day_zero number", set("day_zero", 20240101), "day_zero", monday},
+		{"day_zero Tuesday", set("day_zero", "2024-01-02"), "day_zero", monday},
+		{"day_zero dotted", set("day_zero", "01.01.2024"), "day_zero", monday},
+		{"no default_day", del("default_day"), "default_day", scored},
+		{"default_day 120", set("default_day", 120), "default_day", scored},
+		{"default_day Monday without scores", set("default_day", 7000), "default_day", scored},
+		{"default_day wraps int32", set("default_day", int64(1)<<32+119), "default_day", scored},
 		{"metrics object", set("metrics", map[string]any{}), "metrics", "must be an array"},
 		{"metrics[0] string", func(c map[string]any) { c["metrics"].([]any)[0] = "x" }, "metrics[0]", "must be an object"},
 		{"window 5", setM("window_days", 5), "metrics[0].window_days", "must be 7, 14 or 30"},
@@ -132,7 +140,7 @@ func TestValidate_CardRawJSON(t *testing.T) {
 		raw          []byte
 		column, rule string
 	}{
-		{"capacity 10.0", sub(`"default_capacity":\s*\d+`, `"default_capacity":10.0`), "default_capacity", "must be an integer from 1 to 1000"},
+		{"default_day 119.0", sub(`"default_day":\s*\d+`, `"default_day":119.0`), "default_day", "must be a cutoff that has scores"},
 		{"window 7.0", sub(`"window_days":\s*\d+`, `"window_days":7.0`), "metrics[0].window_days", "must be 7, 14 or 30"},
 		{"trained_at date only", mapEdit(t, base, func(c map[string]any) { c["trained_at"] = "2026-11-01" }), "trained_at", rfc},
 		{"trained_at number", mapEdit(t, base, func(c map[string]any) { c["trained_at"] = 5 }), "trained_at", rfc},
@@ -156,16 +164,17 @@ func TestValidate_CardNoLeak(t *testing.T) {
 func TestValidate_CardAccepts(t *testing.T) {
 	base := baseCard(t)
 	cases := map[string]func(map[string]any){
-		"empty limits":    func(c map[string]any) { c["limits"] = []any{} },
-		"empty metrics":   func(c map[string]any) { c["metrics"] = []any{} },
-		"unknown key":     func(c map[string]any) { c["extra"] = 1 },
-		"null lead":       func(c map[string]any) { metric(c, 0)["median_lead_days"] = nil },
-		"recall 0":        func(c map[string]any) { metric(c, 0)["early_recall"] = 0 },
-		"recall 1":        func(c map[string]any) { metric(c, 0)["early_recall"] = 1 },
-		"no synthetic":    func(c map[string]any) { delete(c, "synthetic") },
-		"null trained_at": func(c map[string]any) { c["trained_at"] = nil },
-		"null synthetic":  func(c map[string]any) { c["synthetic"] = nil },
-		"lead 36500":      func(c map[string]any) { metric(c, 0)["median_lead_days"] = 36500 },
+		"no default_capacity": func(c map[string]any) { delete(c, "default_capacity") },
+		"empty limits":        func(c map[string]any) { c["limits"] = []any{} },
+		"empty metrics":       func(c map[string]any) { c["metrics"] = []any{} },
+		"unknown key":         func(c map[string]any) { c["extra"] = 1 },
+		"null lead":           func(c map[string]any) { metric(c, 0)["median_lead_days"] = nil },
+		"recall 0":            func(c map[string]any) { metric(c, 0)["early_recall"] = 0 },
+		"recall 1":            func(c map[string]any) { metric(c, 0)["early_recall"] = 1 },
+		"no synthetic":        func(c map[string]any) { delete(c, "synthetic") },
+		"null trained_at":     func(c map[string]any) { c["trained_at"] = nil },
+		"null synthetic":      func(c map[string]any) { c["synthetic"] = nil },
+		"lead 36500":          func(c map[string]any) { metric(c, 0)["median_lead_days"] = 36500 },
 		"no 'all' split": func(c map[string]any) {
 			var keep []any
 			for _, m := range c["metrics"].([]any) {

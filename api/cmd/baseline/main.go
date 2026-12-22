@@ -13,10 +13,7 @@ import (
 	"github.com/ante-rg/ante-app/api/internal/fakeartifacts"
 )
 
-const (
-	maxDefaultDay = 120
-	deriveSeed    = 1
-)
+const deriveSeed = 1
 
 func main() {
 	if err := run(os.Args[1:], os.Stderr); err != nil {
@@ -53,11 +50,16 @@ func run(args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	var lastDay int32
+	var defaultDay int32
 	for _, p := range players {
-		lastDay = max(lastDay, p.LastDay)
+		for _, c := range p.Cutoffs {
+			defaultDay = max(defaultDay, c)
+		}
 	}
-	ds := fakeartifacts.Derive(players, sessions, act, min(maxDefaultDay, lastDay), deriveSeed)
+	if defaultDay == 0 {
+		return errors.New("no player is eligible at any cutoff")
+	}
+	ds := fakeartifacts.Derive(baseline.DayZero, players, sessions, act, defaultDay, deriveSeed)
 
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return fmt.Errorf("create parent of %s: %w", dir, err)
@@ -80,7 +82,7 @@ func run(args []string, stderr io.Writer) error {
 		name string
 		n    int
 	}{
-		{"players", len(ds.Players)}, {"daily_scores", len(ds.Scores)}, {"daily_activity", len(ds.Activity)},
+		{"players", len(ds.Players)}, {"weekly_scores", len(ds.Scores)}, {"daily_activity", len(ds.Activity)},
 		{"sessions", len(ds.Sessions)}, {"rule_flags", len(ds.RuleFlags)}, {"review_sample", len(ds.Sample)},
 	} {
 		_, _ = fmt.Fprintf(stderr, "%s.parquet %d rows\n", l.name, l.n)

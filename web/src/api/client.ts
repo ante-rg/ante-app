@@ -32,8 +32,7 @@ export class ApiError extends Error {
 export type QueueParams = {
   asOfDay: number;
   operator?: string;
-  band?: 'high,elevated' | 'high';
-  capacity?: number;
+  band?: 'high' | 'high,elevated';
   reviewStatus?: 'pending' | 'reviewed';
   mode?: Mode;
 };
@@ -61,7 +60,6 @@ export function getQueue(p: QueueParams, signal?: AbortSignal): Promise<Queue> {
   const q = new URLSearchParams({ as_of_day: String(p.asOfDay) });
   if (p.operator) q.set('operator', p.operator);
   if (p.band) q.set('band', p.band);
-  if (p.capacity !== undefined) q.set('capacity', String(p.capacity));
   if (p.reviewStatus) q.set('review_status', p.reviewStatus);
   if (p.mode === 'blind') q.set('mode', 'blind');
   return getJSON<Queue>(`/api/v1/queue?${q}`, signal);

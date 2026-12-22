@@ -32,17 +32,14 @@ func replyJSON(body string) http.HandlerFunc {
 
 func scoreServer(t *testing.T, scorerURL string, skipRanks bool, card ...string) *apihttp.Server {
 	t.Helper()
-	f := &fixture{SkipRanks: skipRanks}
+	f := &fixture{SkipRanks: skipRanks, Players: append(brand("S", "P1", 10, 0.99, 14), brand("T", "P3", 10, 0, 14)...)}
+	for i, v := range []float64{0.5, 0.45, 0.4, 0.35, 0.3, 0.25, 0.2, 0.15, 0.05, 0.01} {
+		f.Players[10+i].Scores[14] = v
+	}
 	if len(card) > 0 {
 		f.Card = card[0]
 	}
-	for i, v := range []float64{0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0.05} {
-		f.Players = append(f.Players, fxPlayer{ID: fmt.Sprintf("S%02d", i), Operator: "P1", LastDay: 2, Scores: []*float64{sc(v), sc(v), sc(v)}})
-	}
 	s := serve(t, f)
-	if _, err := s.DB.Exec(context.Background(), `INSERT INTO operators (code, name) VALUES ('P3', 'P3')`); err != nil {
-		t.Fatal(err)
-	}
 	s.ScorerURL = scorerURL
 	s.ScorerTimeout = 100 * time.Millisecond
 	return s
@@ -92,10 +89,10 @@ func TestIngest_ScoreBands(t *testing.T) {
 		name, score, want string
 		skipRanks         bool
 	}{
-		{"high", "0.95", "high", false},
-		{"elevated", "0.85", "elevated", false},
-		{"low", "0.5", "low", false},
-		{"null", "null", "insufficient_data", false},
+		{"high for P3, low for P1", "0.6", "high", false},
+		{"elevated", "0.47", "elevated", false},
+		{"low", "0.1", "low", false},
+		{"null", "null", "", false},
 		{"no ranking", "0.9", "", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -173,8 +170,8 @@ func TestIngest_UsesScorerLastEventOrder(t *testing.T) {
 
 func TestIngest_BandWithOddCard(t *testing.T) {
 	for name, card := range map[string]string{
-		"no default_day":    `{"model_version":"test-v0"}`,
-		"default_day clamp": `{"model_version":"test-v0","default_day":999}`,
+		"no default_day":    `{"model_version":"test-v0","day_zero":"2024-01-01"}`,
+		"default_day clamp": `{"model_version":"test-v0","day_zero":"2024-01-01","default_day":999}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := scoreServer(t, fakeScorer(t, replyJSON(fmt.Sprintf(okScore, "0.95"))), false, card)

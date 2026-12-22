@@ -5,40 +5,60 @@ import { mockApi, renderApp, replayBody } from '../test/render';
 const ok = { '/api/v1/replay': { status: 200, body: replayBody } };
 
 describe('ReplayDayProvider', () => {
-  it('uses default_day and leaves the URL alone when there is no day', async () => {
+  const dateField = () => screen.findByLabelText('Queue for Monday');
+
+  const next = () => fireEvent.click(screen.getByRole('button', { name: 'Next week' }));
+
+  it('uses default_day and leaves the URL alone when there is no week', async () => {
     mockApi(ok);
     const { router } = renderApp('/');
-    expect(await screen.findByRole('textbox', { name: 'Go to day' })).toHaveValue('12');
+    expect(await dateField()).toHaveValue('2024-03-25');
     expect(router.state.location.search).toBe('');
   });
 
-  it('clamps a day above max_day and corrects the URL', async () => {
+  it('takes the week from the URL', async () => {
     mockApi(ok);
-    const { router } = renderApp('/?day=999');
-    expect(await screen.findByRole('textbox', { name: 'Go to day' })).toHaveValue('30');
-    expect(router.state.location.search).toBe('?day=30');
+    renderApp('/?week=2024-03-18');
+    expect(await dateField()).toHaveValue('2024-03-18');
   });
 
-  it('falls back to default_day for a non-number', async () => {
+  it.each([
+    ['2024-03-20', '2024-03-18'],
+    ['2030-01-07', '2024-07-29'],
+    ['2000-01-03', '2024-01-08'],
+    ['abc', '2024-03-25'],
+  ])('shows and replaces week=%s with %s', async (asked, shown) => {
     mockApi(ok);
-    renderApp('/?day=abc');
-    expect(await screen.findByRole('textbox', { name: 'Go to day' })).toHaveValue('12');
+    const { router } = renderApp(`/?week=${asked}`);
+    expect(await dateField()).toHaveValue(shown);
+    expect(router.state.location.search).toBe(`?week=${shown}`);
+    expect(router.state.historyAction).toBe('REPLACE');
+  });
+
+  it('ignores an old day param, and setDay removes it', async () => {
+    mockApi(ok);
+    const { router } = renderApp('/?day=120');
+    expect(await dateField()).toHaveValue('2024-03-25');
+    expect(router.state.location.search).toBe('?day=120');
+    next();
+    expect(router.state.location.search).toBe('?week=2024-04-01');
   });
 
   it('setDay keeps the other params', async () => {
     mockApi(ok);
-    const { router } = renderApp('/?day=7&band=high');
-    fireEvent.change(await screen.findByLabelText('Data as of day'), { target: { value: '9' } });
-    expect(router.state.location.search).toBe('?day=9&band=high');
+    const { router } = renderApp('/?week=2024-03-18&band=high');
+    await dateField();
+    next();
+    expect(router.state.location.search).toBe('?week=2024-03-25&band=high');
   });
 
   it('setDay keeps the router state', async () => {
     mockApi(ok);
     const { router } = renderApp('/');
-    await screen.findByRole('textbox', { name: 'Go to day' });
-    await act(() => router.navigate('/players/S01?day=7', { state: { queueSearch: '?band=high' } }));
-    fireEvent.change(await screen.findByLabelText('Data as of day'), { target: { value: '9' } });
-    expect(router.state.location.search).toBe('?day=9');
+    await dateField();
+    await act(() => router.navigate('/players/S01?week=2024-03-18', { state: { queueSearch: '?band=high' } }));
+    next();
+    expect(router.state.location.search).toBe('?week=2024-03-25');
     expect(router.state.location.state).toEqual({ queueSearch: '?band=high' });
   });
 
@@ -63,12 +83,12 @@ describe('ReplayDayProvider', () => {
     expect(await screen.findByText('API status: ok')).toBeInTheDocument();
   });
 
-  it('keeps the day on nav links and marks the queue current on a player route', async () => {
+  it('keeps the week on nav links and marks the queue current on a player route', async () => {
     mockApi(ok);
-    renderApp('/players/S01?day=7');
-    await screen.findByRole('textbox', { name: 'Go to day' });
+    renderApp('/players/S01?week=2024-03-18');
+    await dateField();
     const link = screen.getByRole('link', { name: 'Review queue', current: 'page' });
-    expect(link).toHaveAttribute('href', '/?day=7');
+    expect(link).toHaveAttribute('href', '/?week=2024-03-18');
   });
 
   it('keeps the mark and nav, and puts the message in main, when no model is loaded', async () => {
@@ -78,7 +98,7 @@ describe('ReplayDayProvider', () => {
     expect(within(screen.getByRole('main')).getByText(/No model is loaded/)).toBe(msg);
     expect(screen.getByText('Ante')).toBeVisible();
     expect(screen.getByRole('link', { name: 'Review queue' })).toHaveAttribute('href', '/');
-    expect(screen.queryByLabelText('Data as of day')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Queue for Monday')).not.toBeInTheDocument();
   });
 
   it('shows the mark and the loading text in main while loading', () => {

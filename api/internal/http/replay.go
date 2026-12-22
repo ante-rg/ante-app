@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	openapi_types "github.com/oapi-codegen/runtime/types"
+
 	"github.com/ante-rg/ante-app/api/internal/gen"
 )
 
@@ -19,10 +21,11 @@ func (s *Server) GetReplay(ctx context.Context, _ gen.GetReplayRequestObject) (g
 		return nil, err
 	}
 	return gen.GetReplay200JSONResponse{
-		MinDay:       0,
+		DayZero:      openapi_types.Date{Time: m.Card.DayZero},
+		MinDay:       int(m.MinDay),
 		MaxDay:       int(m.MaxDay),
 		DefaultDay:   int(m.defaultDay()),
 		ModelVersion: m.Version,
-		Meta:         m.meta(m.Card.DefaultCapacity),
+		Meta:         m.meta(),
 	}, nil
 }

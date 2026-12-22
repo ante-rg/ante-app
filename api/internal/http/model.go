@@ -6,16 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ante-rg/ante-app/api/internal/gen"
 	"github.com/ante-rg/ante-app/api/internal/store"
-)
-
-const (
-	defaultCapacity = 10
-	maxCapacity     = 1000
 )
 
 var (
@@ -24,8 +20,8 @@ var (
 )
 
 type card struct {
+	DayZero           time.Time
 	DefaultDay        *int32
-	DefaultCapacity   int32
 	DatasetVersion    *string
 	FeatureSetVersion *string
 }
@@ -33,6 +29,7 @@ type card struct {
 type activeModel struct {
 	Version string
 	Card    card
+	MinDay  int32
 	MaxDay  int32
 }
 
@@ -41,13 +38,15 @@ func parseCard(raw []byte) (card, error) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return card{}, err
 	}
-	c := card{DefaultCapacity: defaultCapacity}
+	zero, _ := m["day_zero"].(string)
+	dayZero, err := time.Parse(time.DateOnly, zero)
+	if err != nil {
+		return card{}, errors.New("day_zero is missing or not a date")
+	}
+	c := card{DayZero: dayZero}
 	if f, ok := m["default_day"].(float64); ok && math.Abs(f) < 1e9 {
 		d := int32(f)
 		c.DefaultDay = &d
-	}
-	if f, ok := m["default_capacity"].(float64); ok && f >= 1 && f <= maxCapacity {
-		c.DefaultCapacity = int32(f)
 	}
 	if v, ok := m["dataset_version"].(string); ok {
 		c.DatasetVersion = &v
@@ -71,39 +70,38 @@ func (s *Server) loadActive(ctx context.Context) (activeModel, error) {
 	if err != nil {
 		return activeModel{}, fmt.Errorf("parse model card: %w", err)
 	}
-	r, err := q.GetMaxRankDay(ctx, row.ModelVersion)
+	r, err := q.GetRankRange(ctx, row.ModelVersion)
 	if err != nil {
 		return activeModel{}, err
 	}
 	if !r.HasRanks {
 		return activeModel{}, errNoRanks
 	}
-	return activeModel{Version: row.ModelVersion, Card: c, MaxDay: r.MaxDay}, nil
+	return activeModel{Version: row.ModelVersion, Card: c, MinDay: r.MinDay, MaxDay: r.MaxDay}, nil
 }
 
 func (m activeModel) defaultDay() int32 {
 	if m.Card.DefaultDay == nil {
 		return m.MaxDay
 	}
-	return min(max(*m.Card.DefaultDay, 0), m.MaxDay)
+	return min(max(*m.Card.DefaultDay, m.MinDay), m.MaxDay)
 }
 
 func (m activeModel) dayFor(asOf *int) (int32, error) {
 	if asOf == nil {
 		return m.defaultDay(), nil
 	}
-	if *asOf < 0 || *asOf > int(m.MaxDay) {
-		return 0, fmt.Errorf("as_of_day must be between 0 and %d", m.MaxDay)
+	if *asOf < int(m.MinDay) || *asOf > int(m.MaxDay) || *asOf%7 != 0 {
+		return 0, fmt.Errorf("as_of_day must be a Monday: divisible by 7, from %d to %d", m.MinDay, m.MaxDay)
 	}
 	return int32(*asOf), nil
 }
 
-func (m activeModel) meta(capacity int32) gen.Meta {
+func (m activeModel) meta() gen.Meta {
 	return gen.Meta{
 		ModelVersion:      m.Version,
 		DatasetVersion:    m.Card.DatasetVersion,
 		FeatureSetVersion: m.Card.FeatureSetVersion,
-		Capacity:          int(capacity),
 	}
 }
 

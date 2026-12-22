@@ -1,195 +1,199 @@
 package db
 
 import (
+	"cmp"
 	"context"
+	"crypto/md5"
 	"fmt"
+	"slices"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ante-rg/ante-app/api/internal/store"
 )
 
 type rankRow struct {
-	Day    int
-	Player string
-	Score  *float32
-	Rank   *int
-	Band   string
+	PlayerID  string
+	Rank      int
+	QueueSize int
+	Band      string
 }
 
-func seedRanks(t *testing.T, pool *pgxpool.Pool, version string, scores map[string][]*float64) {
+func mustExec(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
 	t.Helper()
-	ctx := context.Background()
-	mustExec := func(sql string, args ...any) {
-		t.Helper()
-		if _, err := pool.Exec(ctx, sql, args...); err != nil {
-			t.Fatalf("%s: %v", sql, err)
-		}
+	if _, err := pool.Exec(context.Background(), sql, args...); err != nil {
+		t.Fatalf("%s: %v", sql, err)
 	}
-	mustExec(`INSERT INTO operators (code, name) VALUES ('P1', 'P1') ON CONFLICT DO NOTHING`)
-	mustExec(`INSERT INTO models (model_version, card) VALUES ($1, '{}')`, version)
-	for id, ss := range scores {
-		mustExec(`INSERT INTO players (player_id, operator_code, last_day, session_count, deposit_count)
-			VALUES ($1, 'P1', $2, 0, 0) ON CONFLICT DO NOTHING`, id, len(ss)-1)
-		for day, s := range ss {
-			mustExec(`INSERT INTO daily_scores (model_version, player_id, day, score) VALUES ($1, $2, $3, $4)`,
-				version, id, day, s)
-		}
+}
+
+func seedModel(t *testing.T, pool *pgxpool.Pool, version string) {
+	t.Helper()
+	mustExec(t, pool, `INSERT INTO models (model_version, card) VALUES ($1, '{}')`, version)
+}
+
+func seedScore(t *testing.T, pool *pgxpool.Pool, version, operator, player string, day int, score float64) {
+	t.Helper()
+	mustExec(t, pool, `INSERT INTO operators (code, name) VALUES ($1, $1) ON CONFLICT DO NOTHING`, operator)
+	mustExec(t, pool, `INSERT INTO players (player_id, operator_code, first_day, last_day, session_count, deposit_count)
+		VALUES ($1, $2, 0, 100, 0, 0) ON CONFLICT DO NOTHING`, player, operator)
+	mustExec(t, pool, `INSERT INTO weekly_scores (model_version, player_id, day, score) VALUES ($1, $2, $3, $4)`,
+		version, player, day, score)
+}
+
+func seedBrand(t *testing.T, pool *pgxpool.Pool, version, operator string, n int) {
+	t.Helper()
+	for i := 1; i <= n; i++ {
+		seedScore(t, pool, version, operator, fmt.Sprintf("%s-%02d", operator, i), 7, float64(n-i+1)/100)
 	}
 }
 
 func fill(t *testing.T, pool *pgxpool.Pool, version string) {
 	t.Helper()
-	if _, err := store.New(pool).FillDailyRanks(context.Background(), version); err != nil {
+	if _, err := store.New(pool).FillWeeklyRanks(context.Background(), version); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func ranksOf(t *testing.T, pool *pgxpool.Pool, version string, day int) map[string]rankRow {
+func ranksOf(t *testing.T, pool *pgxpool.Pool, version, operator string, day int) []rankRow {
 	t.Helper()
-	rows, err := pool.Query(context.Background(),
-		`SELECT day, player_id, score, rank, band FROM daily_ranks WHERE model_version = $1 AND day = $2`, version, day)
+	rows, err := pool.Query(context.Background(), `SELECT player_id, rank, queue_size, band FROM weekly_ranks
+		WHERE model_version = $1 AND operator_code = $2 AND day = $3 ORDER BY rank`, version, operator, day)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
-	out := map[string]rankRow{}
-	for rows.Next() {
-		var r rankRow
-		if err := rows.Scan(&r.Day, &r.Player, &r.Score, &r.Rank, &r.Band); err != nil {
-			t.Fatal(err)
-		}
-		out[r.Player] = r
-	}
-	if err := rows.Err(); err != nil {
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[rankRow])
+	if err != nil {
 		t.Fatal(err)
 	}
 	return out
 }
 
-func f64(v float64) *float64 { return &v }
-
-func TestFillDailyRanks_Bands(t *testing.T) {
-	pool := migrated(t)
-	scores := map[string][]*float64{}
-	for i := 1; i <= 20; i++ {
-		scores[fmt.Sprintf("S%02d", i)] = []*float64{f64(float64(21-i) / 100)}
+func checkBrand(t *testing.T, got []rankRow, operator string, n, high, elevated int) {
+	t.Helper()
+	if len(got) != n {
+		t.Fatalf("%s: %d rows, want %d", operator, len(got), n)
 	}
-	seedRanks(t, pool, "m1", scores)
-	fill(t, pool, "m1")
-
-	got := ranksOf(t, pool, "m1", 0)
-	if len(got) != 20 {
-		t.Fatalf("rows = %d, want 20", len(got))
-	}
-	bands := map[string]int{}
-	for i := 1; i <= 20; i++ {
-		r := got[fmt.Sprintf("S%02d", i)]
-		if r.Rank == nil || *r.Rank != i {
-			t.Errorf("S%02d rank = %v, want %d", i, r.Rank, i)
+	for i, r := range got {
+		band := "low"
+		if i < high {
+			band = "high"
+		} else if i < high+elevated {
+			band = "elevated"
 		}
-		bands[r.Band]++
-	}
-	if bands["high"] != 2 || bands["elevated"] != 2 || bands["low"] != 16 {
-		t.Errorf("bands = %v, want 2/2/16", bands)
-	}
-}
-
-func TestFillDailyRanks_NullScore(t *testing.T) {
-	pool := migrated(t)
-	scores := map[string][]*float64{"S00": {nil}}
-	for i := 1; i <= 10; i++ {
-		scores[fmt.Sprintf("S%02d", i)] = []*float64{f64(float64(11-i) / 100)}
-	}
-	seedRanks(t, pool, "m1", scores)
-	fill(t, pool, "m1")
-
-	got := ranksOf(t, pool, "m1", 0)
-	if r := got["S00"]; r.Rank != nil || r.Score != nil || r.Band != "insufficient_data" {
-		t.Errorf("null row = %+v", r)
-	}
-	bands := map[string]int{}
-	for i := 1; i <= 10; i++ {
-		r := got[fmt.Sprintf("S%02d", i)]
-		if r.Rank == nil || *r.Rank != i {
-			t.Errorf("S%02d rank = %v, want %d", i, r.Rank, i)
-		}
-		bands[r.Band]++
-	}
-	if bands["high"] != 1 || bands["elevated"] != 1 || bands["low"] != 8 {
-		t.Errorf("bands = %v, want 1/1/8", bands)
-	}
-}
-
-func TestFillDailyRanks_TieBreak(t *testing.T) {
-	pool := migrated(t)
-	seedRanks(t, pool, "m1", map[string][]*float64{
-		"S2": {f64(0.5)}, "S1": {f64(0.5)}, "S3": {f64(0.1)},
-	})
-	fill(t, pool, "m1")
-
-	got := ranksOf(t, pool, "m1", 0)
-	for id, want := range map[string]int{"S1": 1, "S2": 2, "S3": 3} {
-		if r := got[id]; r.Rank == nil || *r.Rank != want {
-			t.Errorf("%s rank = %v, want %d", id, r.Rank, want)
+		want := rankRow{fmt.Sprintf("%s-%02d", operator, i+1), i + 1, n, band}
+		if r != want {
+			t.Errorf("row %d = %+v, want %+v", i, r, want)
 		}
 	}
 }
 
-func TestFillDailyRanks_EffectiveDay(t *testing.T) {
+func TestFillWeeklyRanks_PerBrand(t *testing.T) {
 	pool := migrated(t)
-	seedRanks(t, pool, "m1", map[string][]*float64{
-		"A": {f64(0.1), f64(0.9)},
-		"B": {f64(0.2), f64(0.3), f64(0.5), f64(0.95)},
-	})
+	seedModel(t, pool, "m1")
+	seedBrand(t, pool, "m1", "P1", 40)
+	seedScore(t, pool, "m1", "P2", "P2-01", 7, 0.001)
 	fill(t, pool, "m1")
 
-	for day := 0; day <= 3; day++ {
-		if n := len(ranksOf(t, pool, "m1", day)); n != 2 {
-			t.Errorf("day %d: %d rows, want 2", day, n)
-		}
-	}
-	if n := len(ranksOf(t, pool, "m1", 4)); n != 0 {
-		t.Errorf("day 4: %d rows, want 0", n)
-	}
-	got := ranksOf(t, pool, "m1", 3)
-	if a := got["A"]; a.Score == nil || *a.Score != float32(0.9) || a.Rank == nil || *a.Rank != 2 {
-		t.Errorf("A on day 3 = %+v, want score 0.9 rank 2", a)
-	}
-	if b := got["B"]; b.Rank == nil || *b.Rank != 1 {
-		t.Errorf("B on day 3 rank = %v, want 1", b.Rank)
+	checkBrand(t, ranksOf(t, pool, "m1", "P1", 7), "P1", 40, 2, 6)
+	checkBrand(t, ranksOf(t, pool, "m1", "P2", 7), "P2", 1, 1, 0)
+
+	cut, err := store.New(pool).BandCutoffs(context.Background(),
+		store.BandCutoffsParams{ModelVersion: "m1", Day: 7, OperatorCode: "P2"})
+	if err != nil || !cut.HighMin.Valid || cut.HighMin.Float32 != 0.001 || cut.ElevatedMin.Valid {
+		t.Errorf("P2 cut-offs = %+v, err=%v, want high 0.001 and no elevated", cut, err)
 	}
 }
 
-func TestFillDailyRanks_OtherVersionUntouched(t *testing.T) {
+func TestFillWeeklyRanks_RoundsUp(t *testing.T) {
 	pool := migrated(t)
-	ctx := context.Background()
-	seedRanks(t, pool, "m1", map[string][]*float64{"S1": {f64(0.3)}, "S2": {f64(0.4)}})
-	if _, err := pool.Exec(ctx, `INSERT INTO models (model_version, card) VALUES ('m2', '{}')`); err != nil {
-		t.Fatal(err)
+	seedModel(t, pool, "m1")
+	seedBrand(t, pool, "m1", "P1", 21)
+	fill(t, pool, "m1")
+
+	checkBrand(t, ranksOf(t, pool, "m1", "P1", 7), "P1", 21, 2, 3)
+}
+
+func TestFillWeeklyRanks_ZeroScoreIsLow(t *testing.T) {
+	pool := migrated(t)
+	seedModel(t, pool, "m1")
+	seedScore(t, pool, "m1", "P1", "P1-01", 7, 0)
+	fill(t, pool, "m1")
+
+	checkBrand(t, ranksOf(t, pool, "m1", "P1", 7), "P1", 1, 0, 0)
+	cut, err := store.New(pool).BandCutoffs(context.Background(),
+		store.BandCutoffsParams{ModelVersion: "m1", Day: 7, OperatorCode: "P1"})
+	if err != nil || cut.HighMin.Valid || cut.ElevatedMin.Valid {
+		t.Errorf("cut-offs = %+v, err=%v, want none", cut, err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO daily_scores (model_version, player_id, day, score) VALUES ('m2', 'S1', 0, 0.7)`); err != nil {
-		t.Fatal(err)
+}
+
+func TestFillWeeklyRanks_ZeroScoresInTopShare(t *testing.T) {
+	pool := migrated(t)
+	seedModel(t, pool, "m1")
+	for i := 1; i <= 40; i++ {
+		score := 0.0
+		if i <= 2 {
+			score = 0.5
+		}
+		seedScore(t, pool, "m1", "P1", fmt.Sprintf("P1-%02d", i), 7, score)
 	}
 	fill(t, pool, "m1")
-	if n := len(ranksOf(t, pool, "m2", 0)); n != 0 {
-		t.Fatalf("m2 rows = %d, want 0", n)
+
+	got := map[string]int{}
+	for _, r := range ranksOf(t, pool, "m1", "P1", 7) {
+		got[r.Band]++
 	}
-	if n := len(ranksOf(t, pool, "m1", 0)); n != 2 {
-		t.Fatalf("m1 rows = %d, want 2", n)
+	if got["high"] != 2 || got["elevated"] != 0 || got["low"] != 38 {
+		t.Errorf("bands = %v, want 2 high and 38 low", got)
 	}
+}
+
+func TestFillWeeklyRanks_Ties(t *testing.T) {
+	pool := migrated(t)
+	seedModel(t, pool, "m1")
+	ids := []string{"S1", "S2", "S3", "S4", "S5", "S6"}
+	days := []int{7, 14}
+	for _, day := range days {
+		for _, id := range ids {
+			seedScore(t, pool, "m1", "P1", id, day, 0.5)
+		}
+	}
+	fill(t, pool, "m1")
+
+	for _, day := range days {
+		key := func(id string) string { return fmt.Sprintf("%x", md5.Sum(fmt.Appendf(nil, "%s:%d", id, day))) }
+		want := slices.SortedFunc(slices.Values(ids), func(a, b string) int { return cmp.Compare(key(a), key(b)) })
+		var got []string
+		for _, r := range ranksOf(t, pool, "m1", "P1", day) {
+			got = append(got, r.PlayerID)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("day %d order = %v, want %v", day, got, want)
+		}
+	}
+}
+
+func TestFillWeeklyRanks_OtherVersionUntouched(t *testing.T) {
+	pool := migrated(t)
+	seedModel(t, pool, "m1")
+	seedModel(t, pool, "m2")
+	seedScore(t, pool, "m1", "P1", "S1", 7, 0.3)
+	seedScore(t, pool, "m1", "P1", "S2", 7, 0.4)
+	seedScore(t, pool, "m2", "P1", "S1", 7, 0.7)
+	check := func(version string, want int) {
+		t.Helper()
+		if n := len(ranksOf(t, pool, version, "P1", 7)); n != want {
+			t.Errorf("%s rows = %d, want %d", version, n, want)
+		}
+	}
+	fill(t, pool, "m1")
+	check("m1", 2)
+	check("m2", 0)
 	fill(t, pool, "m2")
-	if got := ranksOf(t, pool, "m2", 0); len(got) != 1 || got["S1"].Score == nil || *got["S1"].Score != float32(0.7) {
-		t.Fatalf("m2 = %+v", got)
-	}
-	if _, err := pool.Exec(ctx, `DELETE FROM models WHERE model_version = 'm1'`); err != nil {
-		t.Fatal(err)
-	}
-	if n := len(ranksOf(t, pool, "m1", 0)); n != 0 {
-		t.Errorf("m1 rows after model delete = %d, want 0", n)
-	}
-	if n := len(ranksOf(t, pool, "m2", 0)); n != 1 {
-		t.Errorf("m2 rows after m1 delete = %d, want 1", n)
-	}
+	check("m2", 1)
+	mustExec(t, pool, `DELETE FROM models WHERE model_version = 'm1'`)
+	check("m1", 0)
+	check("m2", 1)
 }

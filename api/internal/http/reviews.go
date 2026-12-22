@@ -6,7 +6,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
@@ -69,15 +68,15 @@ func (s *Server) CreateReview(ctx context.Context, req gen.CreateReviewRequestOb
 		return nil, errors.New("no authenticated user")
 	}
 	q := store.New(s.DB)
-	last, err := q.PlayerLastDay(ctx, req.PlayerId)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return gen.CreateReview404JSONResponse{NotFoundJSONResponse: gen.NotFoundJSONResponse(playerNotFound())}, nil
-	}
+	known, err := q.HasHistoryBefore(ctx, store.HasHistoryBeforeParams{PlayerID: req.PlayerId, Day: day})
 	if err != nil {
 		return nil, err
 	}
+	if !known {
+		return gen.CreateReview404JSONResponse{NotFoundJSONResponse: gen.NotFoundJSONResponse(playerNotFound())}, nil
+	}
 	r, err := q.InsertReview(ctx, store.InsertReviewParams{
-		PlayerID: req.PlayerId, AsOfDay: min(day, last), Outcome: string(b.Outcome), Note: note,
+		PlayerID: req.PlayerId, AsOfDay: day, Outcome: string(b.Outcome), Note: note,
 		Reviewer: email, Blind: b.Mode == gen.ReviewCreateModeBlind, ModelVersion: m.Version,
 	})
 	if err != nil {
@@ -115,10 +114,12 @@ func (s *Server) ListPlayerReviews(ctx context.Context, req gen.ListPlayerReview
 		}
 	}
 	q := store.New(s.DB)
-	if _, err := q.PlayerLastDay(ctx, req.PlayerId); errors.Is(err, pgx.ErrNoRows) {
-		return gen.ListPlayerReviews404JSONResponse{NotFoundJSONResponse: gen.NotFoundJSONResponse(playerNotFound())}, nil
-	} else if err != nil {
+	known, err := q.HasHistoryBefore(ctx, store.HasHistoryBeforeParams{PlayerID: req.PlayerId, Day: day})
+	if err != nil {
 		return nil, err
+	}
+	if !known {
+		return gen.ListPlayerReviews404JSONResponse{NotFoundJSONResponse: gen.NotFoundJSONResponse(playerNotFound())}, nil
 	}
 	rows, err := q.ListPlayerReviews(ctx, params)
 	if err != nil {

@@ -136,7 +136,7 @@ func (s *Server) IngestEvents(ctx context.Context, req gen.IngestEventsRequestOb
 	m, err := s.loadActive(ctx)
 	switch {
 	case err == nil:
-		cut, err := qs.BandCutoffs(ctx, store.BandCutoffsParams{ModelVersion: m.Version, Day: m.defaultDay()})
+		cut, err := qs.BandCutoffs(ctx, store.BandCutoffsParams{ModelVersion: m.Version, Day: m.defaultDay(), OperatorCode: code})
 		switch {
 		case err == nil:
 			bnd = band(res.Score, cutoff(cut.HighMin), cutoff(cut.ElevatedMin))

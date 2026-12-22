@@ -11,6 +11,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const hasHistoryBefore = `-- name: HasHistoryBefore :one
+SELECT EXISTS (SELECT 1 FROM players WHERE player_id = $1 AND first_day < $2) AS has_history
+`
+
+type HasHistoryBeforeParams struct {
+	PlayerID string
+	Day      int32
+}
+
+func (q *Queries) HasHistoryBefore(ctx context.Context, arg HasHistoryBeforeParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasHistoryBefore, arg.PlayerID, arg.Day)
+	var has_history bool
+	err := row.Scan(&has_history)
+	return has_history, err
+}
+
 const insertReview = `-- name: InsertReview :one
 INSERT INTO reviews (player_id, as_of_day, outcome, note, reviewer, blind, model_version)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -92,15 +108,4 @@ func (q *Queries) ListPlayerReviews(ctx context.Context, arg ListPlayerReviewsPa
 		return nil, err
 	}
 	return items, nil
-}
-
-const playerLastDay = `-- name: PlayerLastDay :one
-SELECT last_day FROM players WHERE player_id = $1
-`
-
-func (q *Queries) PlayerLastDay(ctx context.Context, playerID string) (int32, error) {
-	row := q.db.QueryRow(ctx, playerLastDay, playerID)
-	var last_day int32
-	err := row.Scan(&last_day)
-	return last_day, err
 }

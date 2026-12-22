@@ -8,7 +8,7 @@ Topic: early detection of addictive gambling behaviour. The framing: a casino gr
 
 The research question: does a model ranking find players with loss-chasing behaviour **earlier** than the fixed rules operators use today (for example "deposits over 2,000 € in 30 days")? The dashboard exists to show and test exactly that.
 
-The data: an anonymised export of 100 player accounts from 5 brands (P1–P5, 20 each), about 7.6 million events (bets, results, balances, deposits, withdrawal requests, bonuses). No calendar dates, only time since each player's first event. No ground-truth labels: the label is a proxy defined by the data science team (share of "loss-chasing" sessions: 2 h or longer, 3 or more deposits, net loss). The score is a signal for human review, never a diagnosis; the UI must not word it as one.
+The data: the v4 financial export, anonymised player accounts from 5 brands (P1–P5), about 10,000 in all, with rounds, deposits, withdrawals and balances. v4 has UTC timestamps. There is no diagnosis in the data: the prediction target is the player's first recorded self-exclusion, a partial proxy for harm, as defined in `docs/prediction-protocol.md` of `ante-research`. The score is a signal for human review, never a diagnosis; the UI must not word it as one.
 
 Objectives and milestones come from `../ante-docs/project_plan.md`, which wins on every date and on the content of every objective:
 
@@ -37,11 +37,9 @@ The data science work lives in a separate repository, `ante-research`. It will p
 
 ## Current state
 
-The repository is a runnable skeleton: Go API with `/healthz` and an embedded goose migration with the replay schema, Python scorer with `/healthz`, React app with a Health screen, Docker Compose files, and a CI workflow that also publishes images. Every operation in `openapi.yaml` except `getHealth` answers `501 Not Implemented` until its feature task.
+The Go API, the loader, the Python scorer (a rule baseline) and the React screens are built. The replay is weekly: the dashboard shows the queue of one Monday, ranked inside each brand. Every operation in `openapi.yaml` is implemented except `listPlayerSessions`, which answers `501 Not Implemented`.
 
 The data artifacts from `ante-research` do not exist yet. Until the data science team publishes them, use dummy artifacts: a Go command (`api/cmd/fakeartifacts`) writes a deterministic set in the format of `../ante-docs/app/architecture.md` section 4 to `artifacts/dummy-v0/` (git-ignored). Keep the loader strict about that format so real artifacts replace the dummy ones without code changes.
-
-Suggested order: Postgres schema and migrations → fake artifacts and loader → read endpoints with `as_of_day` → web: queue and player case → reviews and blind mode → ingest and scorer → Cloudflare hostnames and the `deploy` job → operators and about screens.
 
 ## Read before changing anything
 
@@ -69,6 +67,7 @@ api/            Go module (github.com/ante-rg/ante-app/api)
   internal/fakeartifacts/ generator behind cmd/fakeartifacts
   internal/baseline/ reads the export into players, sessions and activity
   internal/ingestkey/ ingest API key generation and SHA-256 hashing
+  internal/auth/  Cloudflare Access verification and the development user
   internal/config/ environment config
   internal/db/    pgx pool, goose migrations applied on start
   internal/gen/   oapi-codegen output. Never edit by hand.
@@ -82,6 +81,9 @@ scorer/         Python 3.12 FastAPI service, managed with uv
 web/            React + TypeScript (Vite)
   src/api/        openapi-typescript types and a thin fetch client
   src/screens/    Health, Queue, PlayerCase, Operators, About
+  src/components/ band chip and squares, sparkline, timeline, review panel
+  src/replay/     replay week context and week control
+  src/format.ts   day-to-date, number and money formatting
   src/styles/     tokens.css, base.css
   src/test/       Vitest setup
 deploy/         docker-compose.yml, local.yml, .env.example
@@ -126,8 +128,8 @@ On `main`, the `publish` job in `ci.yml` builds and pushes, only after the other
 ## Rules
 
 - Contract first: change `openapi.yaml`, run `make gen`, then implement. Handlers implement the generated interface.
-- "Day" is days since the player's own first activity. There are no calendar dates anywhere. Never convert days to dates.
-- Every dashboard GET takes `as_of_day`. Data after that day must never reach the client.
+- `day` is whole UTC days since `day_zero` in the model card, a Monday common to all players. A score or a rank exists only at a cutoff, a day divisible by 7. Files, database and API use integers; the web turns them into dates only in `web/src/format.ts`.
+- Every dashboard GET takes `as_of_day`, a cutoff. Activity on or after that day must never reach the client.
 - Blind mode is enforced in the API by omitting fields, never by hiding them in the UI.
 - `reviews` is append-only. No update or delete endpoints.
 - The backend never writes reason text. It returns what the DS artifacts contain.
@@ -141,7 +143,7 @@ On `main`, the `publish` job in `ci.yml` builds and pushes, only after the other
 - Colours, type and spacing come only from tokens in `tokens.css`. No literal colours in components.
 - Risk band is shown by the `BandChip` component only: filled for high, outlined for elevated, plain text for low. Never by colour alone.
 - Numbers in tables use `font-variant-numeric: tabular-nums`.
-- Replay day lives in the URL (`?day=120`) and in one React context. All queries include it in the query key.
+- The replay week lives in the URL (`?week=2026-10-19`) and in one React context. All queries include the day in the query key.
 - Desktop-first from 1280 px. Must stay usable at 400 px without horizontal page scroll.
 - Keyboard: visible focus on everything; in the queue, `j`/`k` move between rows, `Enter` opens the case.
 

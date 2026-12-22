@@ -14,15 +14,15 @@ import (
 )
 
 var parquetColumns = map[string][]string{
-	"players":        {"player_id", "operator_code", "last_day", "session_count", "deposit_count"},
-	"daily_scores":   {"player_id", "day", "score", "reasons"},
+	"players":        {"player_id", "operator_code", "first_day", "last_day", "session_count", "deposit_count"},
+	"weekly_scores":  {"player_id", "day", "score", "reasons"},
 	"daily_activity": {"player_id", "day", "deposits_n", "deposits_eur", "sessions_n", "play_minutes", "net_result_eur", "chase_sessions_n", "night_sessions_n", "end_balance_eur"},
-	"sessions":       {"player_id", "session_no", "start_day", "duration_s", "deposits_n", "deposits_eur", "net_result_eur", "is_night", "is_chase"},
+	"sessions":       {"player_id", "session_no", "day", "duration_s", "deposits_n", "deposits_eur", "net_result_eur", "is_night", "is_chase"},
 	"rule_flags":     {"player_id", "day", "rule_id", "rule_text"},
 	"review_sample":  {"player_id", "source", "position"},
 }
 
-var allFiles = []string{"players.parquet", "daily_scores.parquet", "daily_activity.parquet", "sessions.parquet", "rule_flags.parquet", "review_sample.parquet", "model_card.json"}
+var allFiles = []string{"players.parquet", "weekly_scores.parquet", "daily_activity.parquet", "sessions.parquet", "rule_flags.parquet", "review_sample.parquet", "model_card.json"}
 
 func openParquet(t *testing.T, path string) *parquet.File {
 	t.Helper()
@@ -49,7 +49,7 @@ func TestRun_WritesAllFiles(t *testing.T) {
 	}
 	ds := fakeartifacts.Generate(1)
 	wantRows := map[string]int{
-		"players": len(ds.Players), "daily_scores": len(ds.Scores), "daily_activity": len(ds.Activity),
+		"players": len(ds.Players), "weekly_scores": len(ds.Scores), "daily_activity": len(ds.Activity),
 		"sessions": len(ds.Sessions), "rule_flags": len(ds.RuleFlags), "review_sample": len(ds.Sample),
 	}
 	for _, name := range allFiles {
@@ -71,23 +71,25 @@ func TestRun_WritesAllFiles(t *testing.T) {
 		}
 	}
 
-	type scoreRow struct {
-		PlayerID string   `parquet:"player_id"`
-		Day      int32    `parquet:"day"`
-		Score    *float64 `parquet:"score,optional"`
-		Reasons  string   `parquet:"reasons"`
+	score, ok := openParquet(t, filepath.Join(dir, "weekly_scores.parquet")).Schema().Lookup("score")
+	if !ok || !score.Node.Required() {
+		t.Error("weekly_scores score column is not required")
 	}
-	rows, err := parquet.ReadFile[scoreRow](filepath.Join(dir, "daily_scores.parquet"))
+	type scoreRow struct {
+		PlayerID string  `parquet:"player_id"`
+		Day      int32   `parquet:"day"`
+		Score    float64 `parquet:"score"`
+		Reasons  string  `parquet:"reasons"`
+	}
+	rows, err := parquet.ReadFile[scoreRow](filepath.Join(dir, "weekly_scores.parquet"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rows[0].Score != nil || rows[0].Reasons != "[]" {
-		t.Errorf("first row = %+v, want null score and []", rows[0])
-	}
-	i := slices.IndexFunc(rows, func(r scoreRow) bool { return r.Day == 7 })
+	want := ds.Scores[0]
 	var rs []fakeartifacts.Reason
-	if err := json.Unmarshal([]byte(rows[i].Reasons), &rs); err != nil || len(rs) != 3 || rows[i].Score == nil {
-		t.Errorf("day 7 row = %+v (err %v), want score and 3 reasons", rows[i], err)
+	if err := json.Unmarshal([]byte(rows[0].Reasons), &rs); err != nil || len(rs) != 3 ||
+		rows[0].PlayerID != want.PlayerID || rows[0].Day != want.Day || rows[0].Score != want.Score {
+		t.Errorf("first row = %+v (err %v), want %+v", rows[0], err, want)
 	}
 
 	raw, err := os.ReadFile(filepath.Join(dir, "model_card.json"))
@@ -98,8 +100,11 @@ func TestRun_WritesAllFiles(t *testing.T) {
 	if err := json.Unmarshal(raw, &card); err != nil {
 		t.Fatal(err)
 	}
-	if card["model_version"] != "dummy-v0" || card["synthetic"] != true || card["default_day"] != 120.0 || card["default_capacity"] != 10.0 {
+	if card["model_version"] != "dummy-v0" || card["synthetic"] != true || card["default_day"] != 119.0 || card["day_zero"] != "2024-01-01" {
 		t.Errorf("card = %+v", card)
+	}
+	if _, ok := card["default_capacity"]; ok {
+		t.Error("card still has default_capacity")
 	}
 	for _, k := range []string{"summary", "label_definition", "intended_use", "data_protection", "ethical_risks"} {
 		if s, _ := card[k].(string); s == "" {

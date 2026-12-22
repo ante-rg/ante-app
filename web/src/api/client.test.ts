@@ -5,8 +5,8 @@ describe('getQueue', () => {
   it('sends only the params given', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
-    await getQueue({ asOfDay: 5, band: 'high', capacity: 3 });
-    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/queue?as_of_day=5&band=high&capacity=3');
+    await getQueue({ asOfDay: 5, band: 'high' });
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/queue?as_of_day=5&band=high');
   });
 
   it('sends review_status only when given', async () => {

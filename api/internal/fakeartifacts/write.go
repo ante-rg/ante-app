@@ -13,16 +13,17 @@ import (
 type playerRow struct {
 	PlayerID     string `parquet:"player_id"`
 	OperatorCode string `parquet:"operator_code"`
+	FirstDay     int32  `parquet:"first_day"`
 	LastDay      int32  `parquet:"last_day"`
 	SessionCount int32  `parquet:"session_count"`
 	DepositCount int32  `parquet:"deposit_count"`
 }
 
 type scoreRow struct {
-	PlayerID string   `parquet:"player_id"`
-	Day      int32    `parquet:"day"`
-	Score    *float64 `parquet:"score,optional"`
-	Reasons  string   `parquet:"reasons"`
+	PlayerID string  `parquet:"player_id"`
+	Day      int32   `parquet:"day"`
+	Score    float64 `parquet:"score"`
+	Reasons  string  `parquet:"reasons"`
 }
 
 type activityRow struct {
@@ -41,7 +42,7 @@ type activityRow struct {
 type sessionRow struct {
 	PlayerID     string  `parquet:"player_id"`
 	SessionNo    int32   `parquet:"session_no"`
-	StartDay     int32   `parquet:"start_day"`
+	Day          int32   `parquet:"day"`
 	DurationS    int32   `parquet:"duration_s"`
 	DepositsN    int32   `parquet:"deposits_n"`
 	DepositsEUR  float64 `parquet:"deposits_eur"`
@@ -75,8 +76,8 @@ type Card struct {
 	ModelVersion    string       `json:"model_version"`
 	DatasetVersion  string       `json:"dataset_version,omitempty"`
 	Synthetic       bool         `json:"synthetic"`
+	DayZero         string       `json:"day_zero"`
 	DefaultDay      int32        `json:"default_day"`
-	DefaultCapacity int          `json:"default_capacity"`
 	Summary         string       `json:"summary"`
 	LabelDefinition string       `json:"label_definition"`
 	IntendedUse     string       `json:"intended_use"`
@@ -96,16 +97,13 @@ func Write(dir string, ds Dataset, card Card) error {
 func writeAll(dir string, ds Dataset) error {
 	players := make([]playerRow, len(ds.Players))
 	for i, p := range ds.Players {
-		players[i] = playerRow{p.ID, p.Operator, p.LastDay, p.SessionCount, p.DepositCount}
+		players[i] = playerRow{p.ID, p.Operator, p.FirstDay, p.LastDay, p.SessionCount, p.DepositCount}
 	}
 	scores := make([]scoreRow, len(ds.Scores))
 	for i, s := range ds.Scores {
-		reasons := []byte("[]")
-		if len(s.Reasons) > 0 {
-			var err error
-			if reasons, err = json.Marshal(s.Reasons); err != nil {
-				return fmt.Errorf("encode reasons: %w", err)
-			}
+		reasons, err := json.Marshal(s.Reasons)
+		if err != nil {
+			return fmt.Errorf("encode reasons: %w", err)
 		}
 		scores[i] = scoreRow{s.PlayerID, s.Day, s.Score, string(reasons)}
 	}
@@ -116,7 +114,7 @@ func writeAll(dir string, ds Dataset) error {
 	}
 	sess := make([]sessionRow, len(ds.Sessions))
 	for i, s := range ds.Sessions {
-		sess[i] = sessionRow{s.PlayerID, s.No, s.StartDay, s.DurationS, s.DepositsN, s.DepositsEUR,
+		sess[i] = sessionRow{s.PlayerID, s.No, s.Day, s.DurationS, s.DepositsN, s.DepositsEUR,
 			s.NetResultEUR, s.IsNight, s.IsChase}
 	}
 	flags := make([]flagRow, len(ds.RuleFlags))
@@ -130,7 +128,7 @@ func writeAll(dir string, ds Dataset) error {
 	if err := writeParquet(dir, "players", players); err != nil {
 		return err
 	}
-	if err := writeParquet(dir, "daily_scores", scores); err != nil {
+	if err := writeParquet(dir, "weekly_scores", scores); err != nil {
 		return err
 	}
 	if err := writeParquet(dir, "daily_activity", act); err != nil {
@@ -192,8 +190,8 @@ func SyntheticCard(version string, ds Dataset) Card {
 	return Card{
 		ModelVersion:    version,
 		Synthetic:       true,
+		DayZero:         ds.DayZero,
 		DefaultDay:      ds.DefaultDay,
-		DefaultCapacity: sampleListSize,
 		Summary:         "Synthetic data for development. Not a model; scores are normalised 30-day deposits. A score is a signal for human review, not a diagnosis.",
 		LabelDefinition: "Synthetic placeholder. No real label exists; chase sessions are generated at random.",
 		IntendedUse:     "Building and demonstrating the app before the data science team publishes artifacts.",

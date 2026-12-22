@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -266,29 +267,24 @@ func TestBuild_DaysAndBalance(t *testing.T) {
 		r(1, "2021-11-01T12:00:00Z", "ROUND", "1", "0", "", "10"),
 		r(2, "2021-11-01T10:00:00Z", "selfexclusevOn", "", "", "", "20"),
 		r(3, "2021-11-02T11:00:00Z", "ROUND", "1", "0", "", "30"),
-		r(4, "2021-11-03T09:50:00Z", "ROUND", "1", "0", "", "40"),
-		r(5, "2021-11-03T10:20:00Z", "ROUND", "1", "0", "", "45"),
+		r(4, "2021-11-02T22:50:00Z", "ROUND", "1", "0", "", "40"),
+		r(5, "2021-11-02T23:20:00Z", "ROUND", "1", "0", "", "45"),
 		r(6, "2021-11-04T11:00:00Z", "ROUND", "1", "0", "", "50"),
 	})
-	if p.LastDay != 3 || p.SessionCount != 4 {
+	if p.FirstDay != 0 || p.LastDay != 3 || p.SessionCount != 4 {
 		t.Errorf("player: %+v", p)
 	}
-	for _, s := range ss {
-		if s.StartDay < 0 {
-			t.Errorf("negative day: %+v", s)
-		}
-	}
-	if ss[0].StartDay != 0 || ss[0].DurationS != 0 || ss[0].NetResultEUR != -1 {
+	if ss[0].Day != 0 || ss[0].DurationS != 0 || ss[0].NetResultEUR != -1 {
 		t.Errorf("out of order: %+v", ss[0])
 	}
-	if ss[2].StartDay != 1 || ss[2].DurationS != 30*60 {
+	if ss[2].Day != 2 || ss[2].DurationS != 30*60 {
 		t.Errorf("over midnight: %+v", ss[2])
 	}
 	want := []struct {
 		day      int32
 		sessions int32
 		bal      float64
-	}{{0, 1, 20}, {1, 2, 40}, {3, 1, 50}}
+	}{{0, 1, 20}, {1, 1, 40}, {2, 1, 45}, {3, 1, 50}}
 	if len(act) != len(want) {
 		t.Fatalf("activity: %+v", act)
 	}
@@ -296,6 +292,109 @@ func TestBuild_DaysAndBalance(t *testing.T) {
 		if act[i].Day != w.day || act[i].SessionsN != w.sessions || act[i].EndBalanceEUR != w.bal {
 			t.Errorf("activity[%d] = %+v, want %+v", i, act[i], w)
 		}
+	}
+}
+
+func rounds(times ...string) []csvRow {
+	rows := make([]csvRow, len(times))
+	for i, ts := range times {
+		rows[i] = r(i+1, ts, "ROUND", "1", "0", "", "9")
+	}
+	return rows
+}
+
+func TestBuild_Cutoffs(t *testing.T) {
+	cases := []struct {
+		name  string
+		times []string
+		want  []int32
+	}{
+		{"before the hour", []string{"2021-11-07T22:59:59Z"}, []int32{7}},
+		{"ends exactly c - 1 h", []string{"2021-11-07T23:00:00Z"}, nil},
+		{"exactly c - 7 days", []string{"2021-11-08T00:00:00Z"}, nil},
+		{"just after c - 7 days", []string{"2021-11-08T00:00:01Z"}, []int32{14}},
+		{"two sessions in one week", []string{"2021-11-09T10:00:00Z", "2021-11-11T10:00:00Z"}, []int32{14}},
+		{"sessions out of order", []string{"2021-11-17T10:00:00Z", "2021-11-03T10:00:00Z", "2021-11-18T10:00:00Z"}, []int32{7, 21}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := rounds(tc.times...)
+			for i := range rows {
+				rows[i].Order = fmt.Sprint(2*i + 1)
+			}
+			p, ss, _ := built(t, "EUR", rows)
+			if !slices.Equal(p.Cutoffs, tc.want) {
+				t.Errorf("cutoffs = %v, want %v", p.Cutoffs, tc.want)
+			}
+			if tc.name == "ends exactly c - 1 h" && ss[0].Day != 7 {
+				t.Errorf("Day = %d, want 7", ss[0].Day)
+			}
+		})
+	}
+}
+
+func TestBuild_SelfExclusionEndsEligibility(t *testing.T) {
+	cases := []struct {
+		excluded string
+		want     []int32
+	}{
+		{"2021-11-08T00:00:00Z", nil},
+		{"2021-11-08T00:00:01Z", []int32{7}},
+		{"2021-11-20T00:00:00Z", []int32{7, 14}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.excluded, func(t *testing.T) {
+			rows := rounds("2021-11-03T10:00:00Z", "2021-11-10T10:00:00Z")
+			rows = append(rows,
+				r(3, "2021-12-01T00:00:00Z", "selfexclusevOn", "", "", "", "9"),
+				r(4, tc.excluded, "selfexclusevOn", "", "", "", "9"))
+			p, _, _ := built(t, "EUR", rows)
+			if !slices.Equal(p.Cutoffs, tc.want) {
+				t.Errorf("cutoffs = %v, want %v", p.Cutoffs, tc.want)
+			}
+		})
+	}
+}
+
+func TestBuild_DayIsEndPlusOneHour(t *testing.T) {
+	p, ss, act := built(t, "EUR", []csvRow{
+		r(1, "2021-11-02T22:50:00Z", "ROUND", "1", "0", "", "10"),
+		r(2, "2021-11-02T23:30:00Z", "ROUND", "1", "0", "", "20"),
+	})
+	if len(ss) != 1 || ss[0].Day != 2 || ss[0].IsNight {
+		t.Errorf("sessions: %+v", ss)
+	}
+	if len(act) != 1 || act[0].Day != 2 || act[0].EndBalanceEUR != 20 {
+		t.Errorf("activity: %+v", act)
+	}
+	if p.FirstDay != 1 || p.LastDay != 2 {
+		t.Errorf("player: %+v", p)
+	}
+	_, ss, _ = built(t, "EUR", rounds("2021-11-02T05:50:00Z", "2021-11-02T06:30:00Z"))
+	if len(ss) != 1 || !ss[0].IsNight {
+		t.Errorf("night must use the start hour: %+v", ss)
+	}
+}
+
+func TestBuild_EventBeforeDayZero(t *testing.T) {
+	_, _, _, err := build(fixture(t, "EUR", rounds("2021-10-31T23:59:59Z")), 2)
+	var e *Error
+	if !errors.As(err, &e) || e.Column != "timestamp" || e.Rule != "before day zero" {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(e.Error(), "2021") {
+		t.Errorf("error %q leaks the timestamp", e.Error())
+	}
+}
+
+func TestBuild_NoCutoffAfterDataEnd(t *testing.T) {
+	p, _, _ := built(t, "EUR", rounds("2026-10-30T10:00:00Z"))
+	if len(p.Cutoffs) != 0 {
+		t.Errorf("cutoffs = %v, want none", p.Cutoffs)
+	}
+	p, _, _ = built(t, "EUR", rounds("2026-10-21T10:00:00Z"))
+	if !slices.Equal(p.Cutoffs, []int32{1820}) {
+		t.Errorf("cutoffs = %v, want [1820]", p.Cutoffs)
 	}
 }
 

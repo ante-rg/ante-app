@@ -31,7 +31,7 @@ func (s *Server) ListOperators(ctx context.Context, req gen.ListOperatorsRequest
 	for i, r := range rows {
 		items[i] = gen.OperatorSummary{
 			OperatorCode: r.OperatorCode, Players: int(r.Players), High: int(r.High), Elevated: int(r.Elevated),
-			Low: int(r.Low), InsufficientData: int(r.InsufficientData),
+			Low:               int(r.Low),
 			FlaggedByRulesToo: int(r.FlaggedByRulesToo), Reviewed: int(r.Reviewed),
 		}
 	}

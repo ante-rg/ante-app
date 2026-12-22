@@ -78,10 +78,11 @@ func (s *Server) score(ctx context.Context, operator, player string) (scoreResul
 }
 
 func band(score, high, elevated *float64) *gen.Band {
+	if score == nil {
+		return nil
+	}
 	b := gen.Low
 	switch {
-	case score == nil:
-		b = gen.InsufficientData
 	case high != nil && float64(float32(*score)) >= *high:
 		b = gen.High
 	case elevated != nil && float64(float32(*score)) >= *elevated:

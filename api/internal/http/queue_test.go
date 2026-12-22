@@ -1,42 +1,30 @@
 package http_test
 
 import (
-	"encoding/json"
 	"fmt"
-	"math"
+	"reflect"
 	"strings"
 	"testing"
 
 	apihttp "github.com/ante-rg/ante-app/api/internal/http"
 )
 
-func queueFixture() *fixture {
-	var ps []fxPlayer
-	for i := 1; i <= 20; i++ {
-		p := fxPlayer{ID: fmt.Sprintf("S%02d", i), Operator: "P1", LastDay: 5, Reasons: map[int32]string{}}
-		if i > 10 {
-			p.Operator = "P2"
+func brand(prefix, operator string, n int, top float64, weeks ...int32) []fxPlayer {
+	ps := make([]fxPlayer, n)
+	for i := range ps {
+		ps[i] = fxPlayer{
+			ID: fmt.Sprintf("%s%02d", prefix, i+1), Operator: operator, LastDay: 200,
+			Scores: map[int32]float64{}, Reasons: map[int32]string{},
 		}
-		for d := 0; d <= 5; d++ {
-			var s *float64
-			if i < 20 {
-				s = sc(0.21 - 0.01*float64(i))
-			}
-			switch {
-			case d == 4 && i == 1:
-				s = sc(0.999)
-			case d == 4 && i == 3:
-				s = sc(0.205)
-			}
-			p.Scores = append(p.Scores, s)
+		for _, w := range weeks {
+			ps[i].Scores[w] = top - 0.01*float64(i)
 		}
-		ps = append(ps, p)
 	}
-	ps[0].Reasons[2] = `[{"code":"c","text":"DAY2","weight":0.5}]`
-	ps[0].Reasons[4] = `[{"code":"x","text":"AFTER-CUTOFF","weight":0.9}]`
-	ps[0].Reasons[5] = `[{"code":"a","text":"minor","weight":0.2},{"code":"b","text":"TOP","weight":0.7}]`
-	ps[2].Flags = []int32{2, 5}
-	ps[4].Flags = []int32{5}
+	return ps
+}
+
+func queueFixture() *fixture {
+	ps := append(brand("A", "P1", 30, 0.9, 7, 14, 21), brand("B", "P2", 10, 0.8, 7, 14, 21)...)
 	return &fixture{Players: ps}
 }
 
@@ -70,143 +58,127 @@ func ids(items []map[string]any) string {
 	return strings.Join(s, ",")
 }
 
-func TestQueue(t *testing.T) {
+const allBands = "&band=high,elevated,low"
+
+func byID(items []map[string]any) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	for _, it := range items {
+		out[it["player_id"].(string)] = it
+	}
+	return out
+}
+
+func TestQueue_PerBrandRank(t *testing.T) {
+	f := queueFixture()
+	f.Players[0].Reasons[14] = `[{"code":"a","text":"minor","weight":0.2},{"code":"b","text":"TOP","weight":0.7}]`
+	f.Players[1].FirstDay = 3
+	f.Players[1].Activity = []fxActivity{{Day: 5}}
+	f.Players[1].Flags = []int32{14}
+	s := serve(t, f)
+
+	body := queue(t, s, "as_of_day=14")
+	items := itemsOf(t, body)
+	eq(t, "default is high only", ids(items), "A01,A02,B01")
+	for i, w := range []struct{ rank, of float64 }{{1, 30}, {2, 30}, {1, 10}} {
+		eq(t, "band", items[i]["band"], "high")
+		eq(t, "rank", items[i]["rank"], w.rank)
+		eq(t, "rank_of", items[i]["rank_of"], w.of)
+		eq(t, "review_status", items[i]["review_status"], "pending")
+		eq(t, "last_outcome", items[i]["last_outcome"], nil)
+		eq(t, "trend length", len(items[i]["score_trend"].([]any)), 12)
+	}
+	near(t, "score", items[0]["score"], 0.9)
+	eq(t, "main_reason", items[0]["main_reason"], "TOP")
+	eq(t, "days_observed", items[0]["days_observed"], 14.0)
+	eq(t, "last_active_day without activity", items[0]["last_active_day"], nil)
+	eq(t, "days_observed from first_day", items[1]["days_observed"], 11.0)
+	eq(t, "last_active_day", items[1]["last_active_day"], 5.0)
+	eq(t, "A01 flagged", items[0]["flagged_by_rules"], false)
+	eq(t, "A02 flagged", items[1]["flagged_by_rules"], true)
+	counts := body["counts"].(map[string]any)
+	for k, v := range map[string]float64{"high": 3, "elevated": 5, "low": 32, "pending_review": 8, "new_high_since_previous_week": 0} {
+		eq(t, k, counts[k], v)
+	}
+
+	all := itemsOf(t, queue(t, s, "as_of_day=14"+allBands))
+	eq(t, "rows", len(all), 40)
+	eq(t, "order by rank / rank_of", ids(all[:8]), "A01,A02,A03,B01,A04,A05,A06,B02")
+	eq(t, "operator filter", ids(itemsOf(t, queue(t, s, "as_of_day=14&operator=P2"))), "B01")
+}
+
+func TestQueue_NoFutureData(t *testing.T) {
+	base := func() *fixture {
+		ps := brand("A", "P1", 10, 0.9, 14)
+		ps[0].Activity = []fxActivity{{Day: 13, DepositsN: 1}}
+		ps[0].Reasons[14] = `[{"code":"c","text":"NOW","weight":0.5}]`
+		return &fixture{Players: ps}
+	}
+	later := base()
+	p := &later.Players[0]
+	p.Activity = append(p.Activity, fxActivity{Day: 14, DepositsN: 9}, fxActivity{Day: 20, DepositsN: 9})
+	p.Sessions = []fxSession{{SessionNo: 1, Day: 14}, {SessionNo: 2, Day: 20}}
+	p.Flags = []int32{15}
+	p.Scores[21] = 0.999
+	p.Reasons[21] = `[{"code":"x","text":"AFTER-CUTOFF","weight":0.9}]`
+
+	want := queue(t, serve(t, base()), "as_of_day=14"+allBands)
+	got := queue(t, serve(t, later), "as_of_day=14"+allBands)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	eq(t, "last_active_day", itemsOf(t, got)[0]["last_active_day"], 13.0)
+}
+
+func TestQueue_Trend(t *testing.T) {
+	ps := brand("A", "P1", 10, 0.5, 98)
+	for week, score := range map[int32]float64{14: 0.77, 21: 0.3, 35: 0.4, 105: 0.999} {
+		ps[0].Scores[week] = score
+	}
+	trend := itemsOf(t, queue(t, serve(t, &fixture{Players: ps}), "as_of_day=98"))[0]["score_trend"].([]any)
+	if len(trend) != 12 {
+		t.Fatalf("len = %d", len(trend))
+	}
+	want := map[int]float64{0: 0.3, 2: 0.4, 11: 0.5}
+	for i, v := range trend {
+		if w, ok := want[i]; ok {
+			near(t, fmt.Sprintf("trend[%d]", i), v, w)
+		} else if v != nil {
+			t.Errorf("trend[%d] = %v, want null", i, v)
+		}
+	}
+}
+
+func TestQueue_NewHighSincePreviousWeek(t *testing.T) {
+	ps := brand("A", "P1", 10, 0.5, 7, 14, 21)
+	ps[1].Scores[21] = 0.9
+	s := serve(t, &fixture{Players: ps})
+	for day, want := range map[int]float64{7: 1, 14: 0, 21: 1} {
+		counts := queue(t, s, fmt.Sprintf("as_of_day=%d", day))["counts"].(map[string]any)
+		eq(t, fmt.Sprintf("day %d", day), counts["new_high_since_previous_week"], want)
+	}
+}
+
+func TestQueue_EmptyWeek(t *testing.T) {
+	body := queue(t, serve(t, &fixture{Players: brand("A", "P1", 3, 0.5, 7, 21)}), "as_of_day=14")
+	if items, ok := body["items"].([]any); !ok || len(items) != 0 {
+		t.Fatalf("items = %v", body["items"])
+	}
+	counts := body["counts"].(map[string]any)
+	for _, k := range []string{"high", "elevated", "low", "pending_review", "new_high_since_previous_week"} {
+		eq(t, k, counts[k], 0.0)
+	}
+}
+
+func TestQueue_Errors(t *testing.T) {
 	s := serve(t, queueFixture())
-	t.Run("TestQueue_DefaultFilterAndCapacity", func(t *testing.T) {
-		body := queue(t, s, "as_of_day=5")
-		items := itemsOf(t, body)
-		if got := ids(items); got != "S01,S02,S03,S04" {
-			t.Fatalf("ids = %s", got)
+	for _, query := range []string{
+		"as_of_day=-7", "as_of_day=0", "as_of_day=15", "as_of_day=28",
+		"band=foo", "band=high,foo", "band=insufficient_data", "mode=blnd", "review_status=foo",
+	} {
+		if rec, body := get(t, s, "/api/v1/queue?"+query); rec.Code != 400 {
+			t.Errorf("%s: %d %v, want 400", query, rec.Code, body)
 		}
-		for i, band := range []string{"high", "high", "elevated", "elevated"} {
-			if items[i]["band"] != band || items[i]["rank"] != float64(i+1) {
-				t.Fatalf("item %d = %v", i, items[i])
-			}
-			if items[i]["review_status"] != "pending" || items[i]["last_outcome"] != nil {
-				t.Fatalf("item %d status = %v", i, items[i])
-			}
-		}
-		if body["meta"].(map[string]any)["capacity"] != 10.0 {
-			t.Fatalf("meta = %v", body["meta"])
-		}
-	})
-	t.Run("TestQueue_CapacityCut", func(t *testing.T) {
-		items := itemsOf(t, queue(t, s, "as_of_day=5&band=high,elevated,low&capacity=3"))
-		if got := ids(items); got != "S01,S02,S03" {
-			t.Fatalf("ids = %s", got)
-		}
-	})
-	t.Run("TestQueue_CapacityLargerThanPlayers", func(t *testing.T) {
-		body := queue(t, s, "as_of_day=5&band=high,elevated,low,insufficient_data&capacity=1000")
-		items := itemsOf(t, body)
-		if len(items) != 20 {
-			t.Fatalf("len = %d", len(items))
-		}
-		last := items[19]
-		if last["player_id"] != "S20" || last["rank"] != nil || last["band"] != "insufficient_data" {
-			t.Fatalf("last = %v", last)
-		}
-		if body["meta"].(map[string]any)["capacity"] != 1000.0 {
-			t.Fatalf("meta = %v", body["meta"])
-		}
-	})
-	t.Run("TestQueue_OperatorFilterKeepsGlobalRank", func(t *testing.T) {
-		items := itemsOf(t, queue(t, s, "as_of_day=5&operator=P2&band=high,elevated,low"))
-		if len(items) != 9 || items[0]["player_id"] != "S11" || items[0]["rank"] != 11.0 {
-			t.Fatalf("items = %v", ids(items))
-		}
-		for _, it := range items {
-			if it["operator_code"] != "P2" {
-				t.Fatalf("operator = %v", it)
-			}
-		}
-	})
-	t.Run("TestQueue_Counts", func(t *testing.T) {
-		counts := queue(t, s, "as_of_day=5&operator=P2")["counts"].(map[string]any)
-		want := map[string]any{
-			"high": 2.0, "elevated": 2.0, "low": 15.0, "insufficient_data": 1.0,
-			"pending_review": 4.0, "new_high_since_previous_day": 1.0,
-		}
-		for k, v := range want {
-			if counts[k] != v {
-				t.Errorf("counts[%s] = %v, want %v", k, counts[k], v)
-			}
-		}
-	})
-	t.Run("TestQueue_CountsNewHighZeroOnDayZero", func(t *testing.T) {
-		counts := queue(t, s, "as_of_day=0")["counts"].(map[string]any)
-		if counts["new_high_since_previous_day"] != 0.0 {
-			t.Fatalf("counts = %v", counts)
-		}
-	})
-	t.Run("TestQueue_TrendAndReason", func(t *testing.T) {
-		items := itemsOf(t, queue(t, s, "as_of_day=5&band=high,elevated,low"))
-		s01, s03 := items[0], items[2]
-		trend := s01["score_trend_30d"].([]any)
-		if len(trend) != 30 {
-			t.Fatalf("len = %d", len(trend))
-		}
-		for i := 0; i < 24; i++ {
-			if trend[i] != nil {
-				t.Fatalf("trend[%d] = %v", i, trend[i])
-			}
-		}
-		want := []float64{0.20, 0.20, 0.20, 0.20, 0.999, 0.20}
-		for i, w := range want {
-			if got, _ := trend[24+i].(float64); math.Abs(got-w) > 1e-6 {
-				t.Fatalf("trend[%d] = %v, want %v", 24+i, trend[24+i], w)
-			}
-		}
-		if s01["main_reason"] != "TOP" {
-			t.Fatalf("main_reason = %v", s01["main_reason"])
-		}
-		if s01["flagged_by_rules"] != false || s03["flagged_by_rules"] != true {
-			t.Fatalf("flags = %v %v", s01["flagged_by_rules"], s03["flagged_by_rules"])
-		}
-	})
-	t.Run("TestQueue_CutOff", func(t *testing.T) {
-		rec, body := get(t, s, "/api/v1/queue?as_of_day=2&band=high,elevated,low&capacity=20")
-		if rec.Code != 200 {
-			t.Fatalf("code = %d", rec.Code)
-		}
-		raw, _ := json.Marshal(body)
-		for _, bad := range []string{"0.999", "AFTER-CUTOFF"} {
-			if strings.Contains(string(raw), bad) {
-				t.Fatalf("response leaks %s", bad)
-			}
-		}
-		byID := map[string]map[string]any{}
-		for _, it := range itemsOf(t, body) {
-			byID[it["player_id"].(string)] = it
-		}
-		if byID["S01"]["main_reason"] != "DAY2" {
-			t.Fatalf("main_reason = %v", byID["S01"]["main_reason"])
-		}
-		if byID["S03"]["flagged_by_rules"] != true || byID["S05"]["flagged_by_rules"] != false {
-			t.Fatalf("flags S03=%v S05=%v", byID["S03"]["flagged_by_rules"], byID["S05"]["flagged_by_rules"])
-		}
-		trend := byID["S01"]["score_trend_30d"].([]any)
-		if len(trend) != 30 || trend[29] == nil || trend[26] != nil {
-			t.Fatalf("trend = %v", trend)
-		}
-	})
-	t.Run("TestQueue_ReviewedEmpty", func(t *testing.T) {
-		items := itemsOf(t, queue(t, s, "as_of_day=5&review_status=reviewed"))
-		if len(items) != 0 {
-			t.Fatalf("items = %v", items)
-		}
-	})
-	t.Run("TestQueue_Errors", func(t *testing.T) {
-		for query, want := range map[string]int{
-			"as_of_day=-1": 400, "as_of_day=6": 400, "band=foo": 400, "band=high,foo": 400,
-			"capacity=0": 400, "capacity=1001": 400,
-			"mode=blnd": 400, "review_status=foo": 400,
-		} {
-			if rec, body := get(t, s, "/api/v1/queue?"+query); rec.Code != want {
-				t.Errorf("%s: %d %v, want %d", query, rec.Code, body, want)
-			}
-		}
-	})
+	}
 }
 
 func TestQueue_NoActiveModel(t *testing.T) {
@@ -222,64 +194,6 @@ func TestQueue_NoRanks(t *testing.T) {
 	}
 }
 
-func TestQueue_CapacityFromCard(t *testing.T) {
-	f := queueFixture()
-	f.Card = `{"model_version":"test-v0","default_day":2,"default_capacity":3}`
-	body := queue(t, serve(t, f), "as_of_day=5&band=high,elevated,low")
-	if got := ids(itemsOf(t, body)); got != "S01,S02,S03" {
-		t.Fatalf("ids = %s", got)
-	}
-	if body["meta"].(map[string]any)["capacity"] != 3.0 {
-		t.Fatalf("meta = %v", body["meta"])
-	}
-}
-
-func TestQueue_EffectiveDay(t *testing.T) {
-	flat5 := func(v float64) []*float64 { return []*float64{sc(v), sc(v), sc(v), sc(v), sc(v), sc(v)} }
-	f := &fixture{Players: []fxPlayer{
-		{ID: "LONG", Operator: "P1", LastDay: 5, Scores: flat5(0.5)},
-		{
-			ID: "SHORT", Operator: "P1", LastDay: 3, Scores: []*float64{sc(0.1), sc(0.2), sc(0.3), sc(0.4)},
-			Reasons: map[int32]string{
-				1: `[{"code":"o","text":"OLD","weight":0.9}]`,
-				3: `[{"code":"n","text":"SHORT3","weight":0.6}]`,
-			},
-			Flags: []int32{2},
-		},
-	}}
-	var it map[string]any
-	for _, c := range itemsOf(t, queue(t, serve(t, f), "as_of_day=5&band=high,elevated,low")) {
-		if c["player_id"] == "SHORT" {
-			it = c
-		}
-	}
-	if it == nil {
-		t.Fatal("SHORT missing")
-	}
-	if it["effective_day"] != 3.0 || it["history_ended_on_day"] != 3.0 || it["days_observed"] != 4.0 {
-		t.Fatalf("days = %v", it)
-	}
-	if got, _ := it["score"].(float64); math.Abs(got-0.4) > 1e-6 {
-		t.Fatalf("score = %v", it["score"])
-	}
-	trend := it["score_trend_30d"].([]any)
-	want := []float64{0.1, 0.2, 0.3, 0.4}
-	for i, v := range trend {
-		if i < 26 {
-			if v != nil {
-				t.Fatalf("trend[%d] = %v", i, v)
-			}
-			continue
-		}
-		if got, _ := v.(float64); math.Abs(got-want[i-26]) > 1e-6 {
-			t.Fatalf("trend[%d] = %v", i, v)
-		}
-	}
-	if len(trend) != 30 || it["main_reason"] != "SHORT3" || it["flagged_by_rules"] != true {
-		t.Fatalf("item = %v", it)
-	}
-}
-
 func TestQueue_Reviews(t *testing.T) {
 	s := serve(t, queueFixture())
 	save := func(player string, day int, outcome string) {
@@ -288,56 +202,49 @@ func TestQueue_Reviews(t *testing.T) {
 			t.Fatalf("save %s: %d %v", player, rec.Code, b)
 		}
 	}
-	all := "&band=high,elevated,low&capacity=20"
-	before := queue(t, s, "as_of_day=3")["counts"].(map[string]any)["pending_review"]
-	save("S02", 4, "no_concern")
-	save("S02", 4, "intervention_needed")
-	save("S05", 5, "not_enough_data")
+	pending := func(day int) any {
+		t.Helper()
+		return queue(t, s, fmt.Sprintf("as_of_day=%d", day))["counts"].(map[string]any)["pending_review"]
+	}
+	save("A02", 14, "no_concern")
+	save("A02", 14, "intervention_needed")
+	save("A05", 21, "not_enough_data")
 
 	t.Run("status and last outcome respect the day", func(t *testing.T) {
-		byID := map[string]map[string]any{}
-		for _, it := range itemsOf(t, queue(t, s, "as_of_day=4"+all)) {
-			byID[it["player_id"].(string)] = it
+		items := byID(itemsOf(t, queue(t, s, "as_of_day=14"+allBands)))
+		if it := items["A02"]; it["review_status"] != "reviewed" || it["last_outcome"] != "intervention_needed" {
+			t.Fatalf("A02 = %v", it)
 		}
-		if it := byID["S02"]; it["review_status"] != "reviewed" || it["last_outcome"] != "intervention_needed" {
-			t.Fatalf("S02 = %v", it)
-		}
-		if it := byID["S05"]; it["review_status"] != "pending" || it["last_outcome"] != nil {
-			t.Fatalf("S05 = %v", it)
+		if it := items["A05"]; it["review_status"] != "pending" || it["last_outcome"] != nil {
+			t.Fatalf("A05 = %v", it)
 		}
 	})
 	t.Run("reviewed filter keeps rank order and ranks", func(t *testing.T) {
-		items := itemsOf(t, queue(t, s, "as_of_day=5&review_status=reviewed"+all))
-		if got := ids(items); got != "S02,S05" {
-			t.Fatalf("ids = %s", got)
-		}
-		if items[0]["rank"] != 2.0 || items[1]["rank"] != 5.0 {
-			t.Fatalf("ranks = %v %v", items[0]["rank"], items[1]["rank"])
+		items := itemsOf(t, queue(t, s, "as_of_day=21&review_status=reviewed"+allBands))
+		if ids(items) != "A05" || items[0]["rank"] != 5.0 {
+			t.Fatalf("items = %v", items)
 		}
 	})
 	t.Run("pending filter drops reviewed players", func(t *testing.T) {
-		items := itemsOf(t, queue(t, s, "as_of_day=5&review_status=pending&band=high,elevated,low"))
-		if len(items) != 10 || items[0]["player_id"] != "S01" || strings.Contains(","+ids(items)+",", ",S02,") ||
-			strings.Contains(","+ids(items)+",", ",S05,") {
+		items := itemsOf(t, queue(t, s, "as_of_day=21&review_status=pending"+allBands))
+		if len(items) != 39 || items[0]["player_id"] != "A01" || items[1]["player_id"] != "A02" {
 			t.Fatalf("ids = %s", ids(items))
-		}
-		if items[1]["player_id"] != "S03" {
-			t.Fatalf("second = %v", items[1])
 		}
 	})
 	t.Run("pending count", func(t *testing.T) {
-		if got := queue(t, s, "as_of_day=5")["counts"].(map[string]any)["pending_review"]; got != 3.0 {
-			t.Fatalf("day 5 pending = %v", got)
-		}
-		if got := queue(t, s, "as_of_day=3")["counts"].(map[string]any)["pending_review"]; got != before {
-			t.Fatalf("day 3 pending = %v, before = %v", got, before)
+		eq(t, "day 21", pending(21), 7.0)
+		eq(t, "day 14", pending(14), 7.0)
+		eq(t, "day 7", pending(7), 8.0)
+	})
+	t.Run("an earlier week's review does not count", func(t *testing.T) {
+		it := byID(itemsOf(t, queue(t, s, "as_of_day=21"+allBands)))["A02"]
+		if it["review_status"] != "pending" || it["last_outcome"] != nil {
+			t.Fatalf("A02 = %v", it)
 		}
 	})
 	t.Run("all equals no parameter", func(t *testing.T) {
-		a := itemsOf(t, queue(t, s, "as_of_day=4&review_status=all"))
-		b := itemsOf(t, queue(t, s, "as_of_day=4"))
-		if ids(a) != ids(b) || len(a) != 4 {
-			t.Fatalf("all = %s, none = %s", ids(a), ids(b))
-		}
+		a := itemsOf(t, queue(t, s, "as_of_day=14&review_status=all"))
+		b := itemsOf(t, queue(t, s, "as_of_day=14"))
+		eq(t, "ids", ids(a), ids(b))
 	})
 }

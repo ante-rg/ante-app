@@ -1,29 +1,30 @@
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { Band, TimelineDay, TimelineScore } from '../api/client';
+import type { TimelineDay, TimelineScore } from '../api/client';
 import { Timeline, TimelineLegend, type TimelineProps } from './Timeline';
 
-const bands: (Band | undefined)[] = ['low', 'elevated', 'high', 'high', 'insufficient_data'];
-const scores: TimelineScore[] = bands.map((band, day) => ({
-  day,
-  score: band === 'insufficient_data' ? null : 0.2 * day,
-  band,
-}));
+const scores: TimelineScore[] = [
+  { day: 63, score: 0.2, band: 'low' },
+  { day: 70, score: 0.6, band: 'elevated' },
+  { day: 77, score: 0.8, band: 'high' },
+  { day: 84, score: 0.9, band: 'high' },
+];
 const days: TimelineDay[] = [
-  { day: 1, deposits_eur: 0 },
-  { day: 2, deposits_eur: 300 },
-  { day: 3, deposits_eur: 500, chase_sessions_n: 1 },
+  { day: 60, deposits_eur: 0 },
+  { day: 70, deposits_eur: 300 },
+  { day: 83, deposits_eur: 500, chase_sessions_n: 1 },
 ];
 const base: TimelineProps = {
   playerId: 'S01',
-  day: 4,
-  historyEndedOnDay: null,
-  firstHighDay: 2,
-  firstRuleDay: 3,
+  day: 84,
+  dayZero: '2024-01-01',
+  firstHighDay: 70,
+  firstRuleDay: 77,
   scores,
   days,
 };
 
+const num = (e: Element | null, a: string) => Number(e?.getAttribute(a));
 const setup = (p: Partial<TimelineProps> = {}) => render(<Timeline {...base} {...p} />).container;
 
 describe('Timeline without scores', () => {
@@ -44,7 +45,9 @@ describe('Timeline without scores', () => {
   });
 
   it('has no band sentence in desc', () => {
-    expect(blind().querySelector('desc')?.textContent).toBe('Deposits per day for player S01 from day 0 to day 4.');
+    expect(blind().querySelector('desc')?.textContent).toBe(
+      'Deposits per day for player S01 from 24 Feb 2024 to 25 Mar 2024.',
+    );
   });
 
   it('lists only the deposit entries in the blind legend', () => {
@@ -55,10 +58,16 @@ describe('Timeline without scores', () => {
 });
 
 describe('Timeline', () => {
-  it('draws one band cell per high or elevated day', () => {
+  it('draws one band cell per high or elevated week', () => {
     const c = setup();
     expect(c.querySelectorAll('rect.band-cell.elevated')).toHaveLength(1);
     expect(c.querySelectorAll('rect.band-cell.high')).toHaveLength(2);
+  });
+
+  it('covers the 7 days before its cutoff with a band cell', () => {
+    const cell = setup().querySelector('rect.band-cell.elevated');
+    expect(num(cell, 'x')).toBeCloseTo(48 + ((63 - 54) * 936) / 30);
+    expect(num(cell, 'width')).toBeCloseTo((7 * 936) / 30);
   });
 
   it('draws deposit bars only for days with deposits, chase days marked', () => {
@@ -69,16 +78,16 @@ describe('Timeline', () => {
 
   it('draws each marker only when its day is set', () => {
     const c = setup({ firstRuleDay: null });
-    expect(c.querySelector('.marker-high text')?.textContent).toBe('High from day 2');
+    expect(c.querySelector('.marker-high text')?.textContent).toBe('High from 11 Mar 2024');
     expect(c.querySelector('.marker-rule')).toBeNull();
-    expect(setup().querySelector('.marker-rule text')?.textContent).toBe('First rule, day 3');
+    expect(setup().querySelector('.marker-rule text')?.textContent).toBe('First rule, 18 Mar 2024');
   });
 
   it('shades the days between the two markers, and nothing when one is missing or both match', () => {
     expect(setup().querySelector('rect.gap')).toHaveClass('model');
-    expect(setup({ firstHighDay: 3, firstRuleDay: 2 }).querySelector('rect.gap')).not.toHaveClass('model');
+    expect(setup({ firstHighDay: 77, firstRuleDay: 70 }).querySelector('rect.gap')).not.toHaveClass('model');
     expect(setup({ firstRuleDay: null }).querySelector('rect.gap')).toBeNull();
-    expect(setup({ firstHighDay: 3, firstRuleDay: 3 }).querySelector('rect.gap')).toBeNull();
+    expect(setup({ firstHighDay: 77, firstRuleDay: 77 }).querySelector('rect.gap')).toBeNull();
   });
 
   it.each([
@@ -88,94 +97,92 @@ describe('Timeline', () => {
     [5001, '10,000 €'],
     [11312, '20,000 €'],
   ])('rounds the deposit axis for a %i € day up to %s', (eur, top) => {
-    const labels = [...setup({ days: [{ day: 1, deposits_eur: eur }] }).querySelectorAll('text')].map(
+    const labels = [...setup({ days: [{ day: 70, deposits_eur: eur }] }).querySelectorAll('text')].map(
       (t) => t.textContent,
     );
     expect(labels).toContain(top);
   });
 
-  it('describes the data in desc', () => {
+  it('describes the data with dates in desc', () => {
     expect(setup().querySelector('desc')?.textContent).toBe(
-      'Score and deposits per day for player S01 from day 0 to day 4. High band from day 2. First fixed rule on day 3.',
+      'Score and deposits per day for player S01 from 24 Feb 2024 to 25 Mar 2024. High band from 11 Mar 2024. First fixed rule on 18 Mar 2024.',
     );
     const none = setup({ firstHighDay: null, firstRuleDay: null }).querySelector('desc')?.textContent;
     expect(none).toMatch(/Not in the high band\. No fixed rule\.$/);
   });
 
-  it('labels the cut-off', () => {
-    expect(setup().querySelector('.cutoff text')?.textContent).toBe('Day 4');
-    expect(setup({ historyEndedOnDay: 4 }).querySelector('.cutoff text')?.textContent).toBe('History ends on day 4');
+  it('labels the cut-off with its date at the right edge', () => {
+    const c = setup();
+    expect(c.querySelector('.cutoff text')?.textContent).toBe('25 Mar 2024');
+    expect(c.querySelector('.cutoff text')?.getAttribute('text-anchor')).toBe('end');
+    expect(num(c.querySelector('.cutoff line'), 'x1')).toBe(984);
   });
 
-  it('renders an empty history at day 0 without NaN', () => {
-    const c = setup({
-      day: 0,
-      scores: [{ day: 0, score: null, band: 'insufficient_data' }],
-      days: [],
-      firstHighDay: null,
-      firstRuleDay: null,
-    });
+  it('keeps marker labels on the cut-off line inside and on separate rows', () => {
+    const c = setup({ firstHighDay: 84, firstRuleDay: 84 });
+    const [cut, high, rule] = ['.cutoff', '.marker-high', '.marker-rule'].map((s) => c.querySelector(`${s} text`));
+    expect(high?.getAttribute('text-anchor')).toBe('end');
+    expect(rule?.getAttribute('text-anchor')).toBe('end');
+    expect(new Set([cut, high, rule].map((t) => num(t, 'y'))).size).toBe(3);
+  });
+
+  it('starts the axis at the first activity day', () => {
+    const c = setup({ day: 140, days: [{ day: 40, deposits_eur: 100 }] });
+    expect(num(c.querySelector('rect.dep'), 'x')).toBeCloseTo(48 + (0.15 * 936) / 100);
+    const labels = [...c.querySelectorAll('text')].map((t) => t.textContent);
+    expect(labels).toContain('Mar 2024');
+    expect(labels).not.toContain('Jan 2024');
+  });
+
+  it('widens an axis shorter than 30 days to the left', () => {
+    const c = setup({ days: [{ day: 80, deposits_eur: 100 }] });
+    expect(num(c.querySelector('rect.dep'), 'x')).toBeCloseTo(48 + (26.15 * 936) / 30);
+  });
+
+  it('renders empty activity and no scores without NaN', () => {
+    const c = setup({ scores: [], days: [], firstHighDay: null, firstRuleDay: null });
     expect(c.querySelector('.band-cell')).toBeNull();
-    expect(c.querySelector('.cutoff text')?.getAttribute('text-anchor')).toBe('start');
     expect(c.innerHTML).not.toContain('NaN');
-  });
-
-  it('anchors the cut-off label by position', () => {
-    expect(setup({ day: 30 }).querySelector('.cutoff text')?.getAttribute('text-anchor')).toBe('end');
-    expect(setup({ day: 10 }).querySelector('.cutoff text')?.getAttribute('text-anchor')).toBe('middle');
-  });
-
-  it('anchors marker labels by position', () => {
-    const edge = setup({ day: 120, firstHighDay: 120, firstRuleDay: 120 });
-    expect(edge.querySelector('.marker-high text')?.getAttribute('text-anchor')).toBe('end');
-    expect(edge.querySelector('.marker-rule text')?.getAttribute('text-anchor')).toBe('end');
-    const early = setup({ day: 120, firstHighDay: 2, firstRuleDay: 2 });
-    expect(early.querySelector('.marker-high text')?.getAttribute('text-anchor')).toBe('start');
-    expect(early.querySelector('.marker-rule text')?.getAttribute('text-anchor')).toBe('start');
   });
 
   it('puts the Score label in the left gutter', () => {
     const label = [...setup().querySelectorAll('svg.timeline text')].find((t) => t.textContent === 'Score');
     expect(label?.getAttribute('text-anchor')).toBe('end');
-    expect(Number(label?.getAttribute('x'))).toBeLessThan(48);
+    expect(num(label ?? null, 'x')).toBeLessThan(48);
   });
 
-  it('keeps band cells and deposit bars inside the plot', () => {
+  it.each([84, 1820])('keeps band cells and deposit bars left of the cut-off at day %i', (day) => {
     const c = setup({
-      day: 4,
-      scores: [
-        { day: 0, score: 0.9, band: 'high' },
-        { day: 4, score: 0.9, band: 'high' },
-      ],
+      day,
+      scores: [{ day, score: 0.9, band: 'high' }],
       days: [
         { day: 0, deposits_eur: 100 },
-        { day: 4, deposits_eur: 100 },
+        { day: day - 1, deposits_eur: 100 },
       ],
     });
-    const cutX = Number(c.querySelector('.cutoff line')?.getAttribute('x1'));
     const rects = [...c.querySelectorAll('rect.band-cell'), ...c.querySelectorAll('rect.dep')];
-    expect(rects).toHaveLength(4);
+    expect(rects).toHaveLength(3);
     for (const r of rects) {
-      const x = Number(r.getAttribute('x'));
-      expect(x).toBeGreaterThanOrEqual(48);
-      expect(x + Number(r.getAttribute('width'))).toBeLessThanOrEqual(cutX + 0.01);
+      expect(num(r, 'x')).toBeGreaterThanOrEqual(48);
+      expect(num(r, 'x') + num(r, 'width')).toBeLessThanOrEqual(984.01);
     }
-    const dep0 = setup({ day: 0, scores: [], days: [{ day: 0, deposits_eur: 100 }] }).querySelector('rect.dep');
-    expect(Number(dep0?.getAttribute('width'))).toBeGreaterThan(0);
   });
 
-  it('draws a dot only for an isolated score', () => {
-    const s = (score: number | null, day: number): TimelineScore => ({
-      day,
-      score,
-      band: score === null ? 'insufficient_data' : 'low',
-    });
-    expect(setup({ day: 2, scores: [s(null, 0), s(0.5, 1), s(null, 2)] }).querySelectorAll('.score-dot')).toHaveLength(
-      1,
-    );
-    expect(setup({ day: 2, scores: [s(null, 0), s(0.5, 1), s(0.6, 2)] }).querySelectorAll('.score-dot')).toHaveLength(
-      0,
-    );
+  it('breaks the score line where a week is missing', () => {
+    const s = (day: number): TimelineScore => ({ day, score: 0.5, band: 'low' });
+    const gap = setup({ scores: [s(70), s(84)] });
+    expect(gap.querySelectorAll('path.score-line')).toHaveLength(0);
+    expect(gap.querySelectorAll('.score-dot')).toHaveLength(2);
+    const joined = setup({ scores: [s(77), s(84)] });
+    expect(joined.querySelectorAll('path.score-line')).toHaveLength(1);
+    expect(joined.querySelectorAll('.score-dot')).toHaveLength(0);
+    const two = setup({ scores: [s(49), s(56), s(70), s(77)] });
+    expect(two.querySelectorAll('path.score-line')).toHaveLength(2);
+  });
+
+  it('draws a dot for a single isolated week', () => {
+    const c = setup({ scores: [{ day: 77, score: 0.5, band: 'low' }] });
+    expect(c.querySelectorAll('.score-dot')).toHaveLength(1);
   });
 
   it('shows the legend', () => {
@@ -183,5 +190,25 @@ describe('Timeline', () => {
     expect(t).not.toBe('');
     for (const s of ['Score', 'High band', 'Elevated band', 'Deposits per day', 'Day with a loss-chasing session'])
       expect(t).toContain(s);
+  });
+});
+
+describe('Timeline marker labels', () => {
+  it.each([
+    ['in the middle', 70, 77],
+    ['at the right edge', 77, 84],
+    ['with the rule first', 84, 77],
+  ])('puts high and rule of neighbouring weeks on different rows, %s', (_, firstHighDay, firstRuleDay) => {
+    const c = setup({ firstHighDay, firstRuleDay });
+    const [, top, width, height] = (c.querySelector('svg')?.getAttribute('viewBox') ?? '').split(' ').map(Number);
+    const labels = ['.marker-high text', '.marker-rule text'].map((q) => c.querySelector(q));
+    expect(Math.abs(num(labels[0], 'y') - num(labels[1], 'y'))).toBeGreaterThanOrEqual(12);
+    for (const l of labels) {
+      const left = num(l, 'x') - (l?.getAttribute('text-anchor') === 'end' ? 150 : 0);
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(left + 150).toBeLessThanOrEqual(width);
+      expect(num(l, 'y') - 12).toBeGreaterThanOrEqual(top);
+      expect(num(l, 'y')).toBeLessThanOrEqual(top + height);
+    }
   });
 });

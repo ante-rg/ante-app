@@ -1,33 +1,29 @@
 export type LeadPart = { before: string; bold?: string; after: string };
 
-const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
-
 export function leadParts(
   firstHigh: number | null,
   firstRule: number | null,
   day: number,
-  historyEnded: boolean,
+  dateOf: (day: number) => string,
 ): LeadPart[] {
   const rule: LeadPart =
     firstRule === null
-      ? { before: 'No fixed rule has fired yet.', after: '' }
-      : { before: 'First fixed rule fired on ', bold: `day ${firstRule}`, after: '.' };
+      ? { before: `No fixed rule has fired before ${dateOf(day)}.`, after: '' }
+      : { before: 'First fixed rule fired on ', bold: dateOf(firstRule), after: '.' };
   if (firstHigh === null) {
-    const head: LeadPart = { before: `Not in the high band yet on day ${day}.`, after: '' };
+    const head: LeadPart = { before: `Not in the high band up to ${dateOf(day)}.`, after: '' };
     if (firstRule !== null) return [head, rule];
-    if (historyEnded) return [head];
-    return [head, { before: 'Move the replay forward to see when the model flags this player.', after: '' }];
+    return [head, { before: 'Choose a later week to see if the model flags this player.', after: '' }];
   }
-  const model: LeadPart = { before: 'Model flagged high on ', bold: `day ${firstHigh}`, after: '.' };
+  const model: LeadPart = { before: 'Model flagged high on ', bold: dateOf(firstHigh), after: '.' };
   if (firstRule === null) return [model, rule];
-  if (firstHigh === firstRule) return [model, rule, { before: 'Both on the same day.', after: '' }];
-  const modelFirst = firstHigh < firstRule;
+  if (firstHigh === firstRule) return [model, rule, { before: 'Both in the same week.', after: '' }];
   return [
     model,
     rule,
     {
-      before: `The ${modelFirst ? 'model' : 'fixed rule'} was `,
-      bold: `${days(Math.abs(firstRule - firstHigh))} earlier`,
+      before: `The ${firstHigh < firstRule ? 'model' : 'fixed rule'} was `,
+      bold: `${Math.abs(firstRule - firstHigh)} days earlier`,
       after: '.',
     },
   ];

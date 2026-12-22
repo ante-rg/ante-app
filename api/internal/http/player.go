@@ -60,41 +60,32 @@ func (s *Server) GetPlayer(ctx context.Context, req gen.GetPlayerRequestObject) 
 	if err != nil {
 		return nil, err
 	}
-	eff := min(day, r.LastDay)
-	band := gen.Band(r.Band)
 	out := gen.PlayerCase{
 		PlayerId:          r.PlayerID,
 		OperatorCode:      r.OperatorCode,
 		AsOfDay:           int(day),
-		EffectiveDay:      int(eff),
-		DaysObserved:      int(eff) + 1,
+		DaysObserved:      int(day - r.FirstDay),
+		LastActiveDay:     dayPtr(r.LastActiveDay),
 		SessionsToDate:    int(r.SessionsToDate),
 		DepositsToDate:    int(r.DepositsToDate),
 		DepositsEurToDate: &r.DepositsEurToDate,
-		Meta:              m.meta(m.Card.DefaultCapacity),
-	}
-	if day > r.LastDay {
-		out.HistoryEndedOnDay = new(int(r.LastDay))
+		Meta:              m.meta(),
 	}
 	if blind {
 		return gen.GetPlayer200JSONResponse(out), nil
 	}
-	out.Band, out.RankOf = &band, new(int(r.RankOf))
 	out.FirstHighDay, out.FirstRuleFlagDay = dayPtr(r.FirstHighDay), dayPtr(r.FirstRuleFlagDay)
-	if r.Score.Valid {
-		out.Score = &r.Score.Float32
-	}
 	if r.Rank.Valid {
-		out.Rank = new(int(r.Rank.Int32))
-	}
-	reasons := []gen.Reason{}
-	if r.Reasons != nil {
+		out.Band = new(gen.Band(r.Band.String))
+		out.Rank, out.RankOf = new(int(r.Rank.Int32)), new(int(r.QueueSize.Int32))
+		out.Score = &r.Score.Float32
+		reasons := []gen.Reason{}
 		if err := json.Unmarshal(r.Reasons, &reasons); err != nil {
 			return nil, fmt.Errorf("decode reasons: %w", err)
 		}
+		out.Reasons = &reasons
 	}
-	out.Reasons = &reasons
-	flags, err := store.New(s.DB).ListPlayerRuleFlags(ctx, store.ListPlayerRuleFlagsParams{PlayerID: r.PlayerID, EffectiveDay: eff})
+	flags, err := store.New(s.DB).ListPlayerRuleFlags(ctx, store.ListPlayerRuleFlagsParams{PlayerID: r.PlayerID, Day: day})
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +127,7 @@ func (s *Server) GetPlayerTimeline(ctx context.Context, req gen.GetPlayerTimelin
 		return nil, err
 	}
 	rows, err := store.New(s.DB).ListTimelineDays(ctx, store.ListTimelineDaysParams{
-		PlayerID: r.PlayerID, EffectiveDay: min(day, r.LastDay),
+		PlayerID: r.PlayerID, Day: day,
 	})
 	if err != nil {
 		return nil, err
@@ -158,26 +149,20 @@ func (s *Server) GetPlayerTimeline(ctx context.Context, req gen.GetPlayerTimelin
 		}
 		days[i] = d
 	}
-	out := gen.Timeline{PlayerId: r.PlayerID, AsOfDay: int(day), Days: days, Meta: m.meta(m.Card.DefaultCapacity)}
+	out := gen.Timeline{PlayerId: r.PlayerID, AsOfDay: int(day), Days: days, Meta: m.meta()}
 	if req.Params.Mode != nil && *req.Params.Mode == gen.GetPlayerTimelineParamsModeBlind {
 		return gen.GetPlayerTimeline200JSONResponse(out), nil
 	}
 	out.FirstHighDay, out.FirstRuleFlagDay = dayPtr(r.FirstHighDay), dayPtr(r.FirstRuleFlagDay)
 	srows, err := store.New(s.DB).ListTimelineScores(ctx, store.ListTimelineScoresParams{
-		ModelVersion: m.Version, PlayerID: r.PlayerID, EffectiveDay: min(day, r.LastDay),
+		ModelVersion: m.Version, PlayerID: r.PlayerID, Day: day,
 	})
 	if err != nil {
 		return nil, err
 	}
 	scores := make([]gen.TimelineScore, len(srows))
 	for i, x := range srows {
-		scores[i] = gen.TimelineScore{Day: int(x.Day)}
-		if x.Score.Valid {
-			scores[i].Score = &x.Score.Float32
-		}
-		if x.Band.Valid {
-			scores[i].Band = new(gen.Band(x.Band.String))
-		}
+		scores[i] = gen.TimelineScore{Day: int(x.Day), Score: x.Score, Band: gen.Band(x.Band)}
 	}
 	out.Scores = &scores
 	return gen.GetPlayerTimeline200JSONResponse(out), nil

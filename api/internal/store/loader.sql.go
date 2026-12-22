@@ -36,6 +36,15 @@ func (q *Queries) DeleteModel(ctx context.Context, modelVersion string) error {
 	return err
 }
 
+const deleteOtherPlayers = `-- name: DeleteOtherPlayers :exec
+DELETE FROM players WHERE NOT (player_id = ANY($1::text[]))
+`
+
+func (q *Queries) DeleteOtherPlayers(ctx context.Context, ids []string) error {
+	_, err := q.db.Exec(ctx, deleteOtherPlayers, ids)
+	return err
+}
+
 const deleteRuleFlagsForPlayers = `-- name: DeleteRuleFlagsForPlayers :exec
 DELETE FROM rule_flags WHERE player_id = ANY($1::text[])
 `
@@ -68,6 +77,19 @@ func (q *Queries) InsertActiveModel(ctx context.Context, arg InsertActiveModelPa
 	return err
 }
 
+const reviewsBlockLoad = `-- name: ReviewsBlockLoad :one
+SELECT (EXISTS (SELECT 1 FROM reviews)
+    AND EXISTS (SELECT 1 FROM models
+                WHERE is_active AND card->>'day_zero' IS DISTINCT FROM ($1::jsonb)->>'day_zero'))::bool AS blocked
+`
+
+func (q *Queries) ReviewsBlockLoad(ctx context.Context, card []byte) (bool, error) {
+	row := q.db.QueryRow(ctx, reviewsBlockLoad, card)
+	var blocked bool
+	err := row.Scan(&blocked)
+	return blocked, err
+}
+
 const upsertOperator = `-- name: UpsertOperator :exec
 INSERT INTO operators (code, name) VALUES ($1, $1) ON CONFLICT DO NOTHING
 `
@@ -78,10 +100,11 @@ func (q *Queries) UpsertOperator(ctx context.Context, code string) error {
 }
 
 const upsertPlayer = `-- name: UpsertPlayer :exec
-INSERT INTO players (player_id, operator_code, last_day, session_count, deposit_count)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO players (player_id, operator_code, first_day, last_day, session_count, deposit_count)
+VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (player_id) DO UPDATE SET
     operator_code = EXCLUDED.operator_code,
+    first_day = EXCLUDED.first_day,
     last_day = EXCLUDED.last_day,
     session_count = EXCLUDED.session_count,
     deposit_count = EXCLUDED.deposit_count
@@ -90,6 +113,7 @@ ON CONFLICT (player_id) DO UPDATE SET
 type UpsertPlayerParams struct {
 	PlayerID     string
 	OperatorCode string
+	FirstDay     int32
 	LastDay      int32
 	SessionCount int32
 	DepositCount int32
@@ -99,6 +123,7 @@ func (q *Queries) UpsertPlayer(ctx context.Context, arg UpsertPlayerParams) erro
 	_, err := q.db.Exec(ctx, upsertPlayer,
 		arg.PlayerID,
 		arg.OperatorCode,
+		arg.FirstDay,
 		arg.LastDay,
 		arg.SessionCount,
 		arg.DepositCount,

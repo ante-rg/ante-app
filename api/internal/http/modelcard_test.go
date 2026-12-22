@@ -21,7 +21,7 @@ func TestModelCard_Full(t *testing.T) {
 	for k, want := range map[string]any{
 		"model_version": "test-v0", "synthetic": true, "trained_at": "2026-11-01T10:00:00Z",
 		"summary": "S", "label_definition": "L", "intended_use": "I", "data_protection": "D",
-		"ethical_risks": "E", "default_capacity": float64(12),
+		"ethical_risks": "E",
 	} {
 		if body[k] != want {
 			t.Errorf("%s = %v, want %v", k, body[k], want)
@@ -29,6 +29,9 @@ func TestModelCard_Full(t *testing.T) {
 	}
 	if _, ok := body["extra"]; ok {
 		t.Error("extra key leaked")
+	}
+	if _, ok := body["default_capacity"]; ok {
+		t.Error("default_capacity leaked")
 	}
 	limits := body["limits"].([]any)
 	if len(limits) != 2 || limits[0] != "a" || limits[1] != "b" {

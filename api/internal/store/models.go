@@ -30,23 +30,6 @@ type DailyActivity struct {
 	EndBalanceEur  pgtype.Float8
 }
 
-type DailyRank struct {
-	ModelVersion string
-	Day          int32
-	PlayerID     string
-	Score        pgtype.Float4
-	Rank         pgtype.Int4
-	Band         string
-}
-
-type DailyScore struct {
-	ModelVersion string
-	PlayerID     string
-	Day          int32
-	Score        pgtype.Float4
-	Reasons      []byte
-}
-
 type Event struct {
 	OperatorCode string
 	PlayerID     string
@@ -83,6 +66,7 @@ type Player struct {
 	LastDay      int32
 	SessionCount int32
 	DepositCount int32
+	FirstDay     int32
 }
 
 type Review struct {
@@ -114,11 +98,30 @@ type RuleFlag struct {
 type Session struct {
 	PlayerID     string
 	SessionNo    int32
-	StartDay     int32
+	Day          int32
 	DurationS    int32
 	DepositsN    int32
 	DepositsEur  float64
 	NetResultEur float64
 	IsNight      bool
 	IsChase      bool
+}
+
+type WeeklyRank struct {
+	ModelVersion string
+	Day          int32
+	PlayerID     string
+	OperatorCode string
+	Score        float32
+	Rank         int32
+	QueueSize    int32
+	Band         string
+}
+
+type WeeklyScore struct {
+	ModelVersion string
+	PlayerID     string
+	Day          int32
+	Score        float32
+	Reasons      []byte
 }

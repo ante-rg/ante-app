@@ -44,6 +44,7 @@ func writeFile[T any](t *testing.T, dir, name string, rows []T, opts ...parquet.
 type playerI64 struct {
 	PlayerID     *string `parquet:"player_id,optional"`
 	OperatorCode *string `parquet:"operator_code,optional"`
+	FirstDay     *int64  `parquet:"first_day,optional"`
 	LastDay      *int64  `parquet:"last_day,optional"`
 	SessionCount *int64  `parquet:"session_count,optional"`
 	DepositCount *int64  `parquet:"deposit_count,optional"`
@@ -52,7 +53,7 @@ type playerI64 struct {
 type sessionOptDuration struct {
 	PlayerID     string  `parquet:"player_id"`
 	SessionNo    int32   `parquet:"session_no"`
-	StartDay     int32   `parquet:"start_day"`
+	Day          int32   `parquet:"day"`
 	DurationS    *int32  `parquet:"duration_s,optional"`
 	DepositsN    int32   `parquet:"deposits_n"`
 	DepositsEUR  float64 `parquet:"deposits_eur"`
@@ -64,7 +65,7 @@ type sessionOptDuration struct {
 type sessionNoChase struct {
 	PlayerID     string  `parquet:"player_id"`
 	SessionNo    int32   `parquet:"session_no"`
-	StartDay     int32   `parquet:"start_day"`
+	Day          int32   `parquet:"day"`
 	DurationS    int32   `parquet:"duration_s"`
 	DepositsN    int32   `parquet:"deposits_n"`
 	DepositsEUR  float64 `parquet:"deposits_eur"`

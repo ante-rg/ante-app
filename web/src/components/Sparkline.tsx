@@ -23,7 +23,8 @@ export function Sparkline({ values }: { values: (number | null)[] }) {
         .map((s) => (
           <polyline
             key={s[0][0]}
-            points={s.map((p) => p.join(',')).join(' ')}
+            points={(s.length === 1 ? [s[0], s[0]] : s).map((p) => p.join(',')).join(' ')}
+            strokeLinecap="round"
             fill="none"
             stroke="currentColor"
             strokeWidth="1.5"
