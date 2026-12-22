@@ -20,15 +20,23 @@ const S_TOP = 34;
 const S_BOT = 128;
 const B_TOP = 136;
 const B_BOT = 146;
-const D_TOP = 168;
-const D_BOT = 290;
+const D_TOP = 190;
+const D_BOT = 312;
+const HEIGHT = D_BOT + 40;
 const MIN_DAYS = 30;
-const DEP_STEP = 250;
+const MIN_DEP_MAX = 200;
 const LABEL_DROP_GAP = 120;
 const LABEL_DROP = 14;
 const END_ANCHOR_X = 904;
 
 const xTickStep = (day: number) => (day <= 80 ? 10 : day <= 200 ? 20 : 50);
+
+function roundAxisMax(max: number): number {
+  const half = Math.max(max, MIN_DEP_MAX) / 2;
+  const magnitude = 10 ** Math.floor(Math.log10(half));
+  const step = [1, 2, 2.5, 5].find((m) => m * magnitude >= half) ?? 10;
+  return 2 * step * magnitude;
+}
 
 function range(to: number, step: number) {
   const out: number[] = [];
@@ -83,7 +91,7 @@ export function Timeline({
   const ys = scaleLinear({ domain: [0, 1], range: [S_BOT, S_TOP] });
   const bars = days.filter((d) => (d.deposits_eur ?? 0) > 0);
   const maxEur = Math.max(0, ...bars.map((d) => d.deposits_eur ?? 0));
-  const depMax = Math.max(DEP_STEP, Math.ceil(maxEur / DEP_STEP) * DEP_STEP);
+  const depMax = roundAxisMax(maxEur);
   const yd = scaleLinear({ domain: [0, depMax], range: [D_BOT, D_TOP] });
   const step = x(1) - x(0);
   const barW = Math.max(1.2, step * 0.7);
@@ -101,13 +109,22 @@ export function Timeline({
   return (
     <svg
       className="timeline"
-      viewBox={scores ? '0 0 1000 330' : `0 ${top - 30} 1000 ${330 - top + 30}`}
+      viewBox={scores ? `0 0 1000 ${HEIGHT}` : `0 ${top - 30} 1000 ${HEIGHT - top + 30}`}
       role="img"
       aria-labelledby={`${id}-t`}
       aria-describedby={`${id}-d`}
     >
       <title id={`${id}-t`}>Activity timeline</title>
       <desc id={`${id}-d`}>{desc}</desc>
+      {firstHighDay !== null && firstRuleDay !== null && firstHighDay !== firstRuleDay && (
+        <rect
+          className={firstHighDay < firstRuleDay ? 'gap model' : 'gap'}
+          x={x(Math.min(firstHighDay, firstRuleDay))}
+          width={Math.abs(x(firstRuleDay) - x(firstHighDay))}
+          y={S_TOP}
+          height={B_BOT - S_TOP}
+        />
+      )}
       {scores && (
         <>
           <text className="lbl" x={X0 - 8} y={20} textAnchor="end">
@@ -148,9 +165,6 @@ export function Timeline({
           )}
         </>
       )}
-      <text className="lbl" x={X0} y={D_TOP - 14}>
-        Deposits per day
-      </text>
       {[0, depMax / 2, depMax].map((t) => (
         <g key={t}>
           <line className={t ? 'grid' : 'axis'} x1={X0} y1={yd(t)} x2={X1} y2={yd(t)} />
@@ -201,6 +215,9 @@ export function Timeline({
           </text>
         </g>
       )}
+      <text className="lbl" x={X0} y={D_TOP - 14}>
+        Deposits per day
+      </text>
       <g className="cutoff">
         <line x1={cutX} y1={top - 14} x2={cutX} y2={D_BOT} />
         <text x={cutX} y={top - 20} textAnchor={cutAnchor}>

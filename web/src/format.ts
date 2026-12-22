@@ -1,9 +1,13 @@
 import type { Outcome } from './api/client';
 
-const eur = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
+const whole = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
+
+export function formatCount(n: number): string {
+  return whole.format(n);
+}
 
 export function formatEur(n: number): string {
-  return `${eur.format(Math.round(n))} €`;
+  return `${whole.format(Math.round(n))} €`;
 }
 
 const OUTCOME_LABELS: Record<Outcome, string> = {

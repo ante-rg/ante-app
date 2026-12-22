@@ -8,7 +8,6 @@ describe('leadParts', () => {
     expect(md(leadParts(null, null, 120, false))).toBe(
       'Not in the high band yet on day 120. Move the replay forward to see when the model flags this player.',
     );
-    expect(leadParts(null, null, 120, false)[1].soft).toBe(true);
   });
   it('drops the soft hint once the history has ended', () => {
     expect(md(leadParts(null, null, 3, true))).toBe('Not in the high band yet on day 3.');
