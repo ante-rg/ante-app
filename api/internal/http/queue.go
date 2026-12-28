@@ -100,14 +100,15 @@ func (s *Server) blindQueue(ctx context.Context, m activeModel, day int32, op, s
 		return nil, errors.New("no authenticated user")
 	}
 	rows, err := store.New(s.DB).ListBlindQueue(ctx, store.ListBlindQueueParams{
-		ModelVersion: m.Version, Day: day, Reviewer: email, Operator: op, ReviewStatus: status,
+		ModelVersion: m.Version, Reviewer: email, Operator: op, ReviewStatus: status,
 	})
 	if err != nil {
 		return nil, err
 	}
 	items := make([]gen.QueueItem, 0, len(rows))
 	for _, r := range rows {
-		it := baseItem(r.PlayerID, r.OperatorCode, r.FirstDay, r.LastActiveDay, day, r.LastOutcome)
+		it := baseItem(r.PlayerID, r.OperatorCode, r.FirstDay, r.LastActiveDay, r.AsOfDay, r.LastOutcome)
+		it.AsOfDay = new(int(r.AsOfDay))
 		items = append(items, it)
 	}
 	return gen.GetQueue200JSONResponse(gen.Queue{
@@ -144,14 +145,8 @@ func queueItem(r store.ListQueueRow, day int32) (gen.QueueItem, error) {
 		if err := json.Unmarshal(r.Reasons, &reasons); err != nil {
 			return it, fmt.Errorf("decode reasons: %w", err)
 		}
-		best := -1
-		for i, rs := range reasons {
-			if best < 0 || rs.Weight > reasons[best].Weight {
-				best = i
-			}
-		}
-		if best >= 0 {
-			it.MainReason = &reasons[best].Text
+		if len(reasons) > 0 {
+			it.MainReason = &reasons[0].Text
 		}
 	}
 	return it, nil

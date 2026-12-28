@@ -15,6 +15,7 @@ import (
 func reviewFixture() *fixture {
 	f := queueFixture()
 	f.Players = append(f.Players, fxPlayer{ID: "SX", Operator: "P1", LastDay: 2})
+	f.Sample = []fxSample{{"A01", "model", 1, 14}}
 	return f
 }
 

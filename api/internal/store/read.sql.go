@@ -99,27 +99,42 @@ func (q *Queries) GetRankRange(ctx context.Context, modelVersion string) (GetRan
 	return i, err
 }
 
+const getSampleDay = `-- name: GetSampleDay :one
+SELECT as_of_day FROM review_sample WHERE model_version = $1 AND player_id = $2
+`
+
+type GetSampleDayParams struct {
+	ModelVersion string
+	PlayerID     string
+}
+
+func (q *Queries) GetSampleDay(ctx context.Context, arg GetSampleDayParams) (int32, error) {
+	row := q.db.QueryRow(ctx, getSampleDay, arg.ModelVersion, arg.PlayerID)
+	var as_of_day int32
+	err := row.Scan(&as_of_day)
+	return as_of_day, err
+}
+
 const listBlindQueue = `-- name: ListBlindQueue :many
-SELECT s.player_id, p.operator_code, p.first_day,
+SELECT s.player_id, p.operator_code, p.first_day, s.as_of_day,
        coalesce((SELECT max(a.day) FROM daily_activity a
-         WHERE a.player_id = p.player_id AND a.day < $1), -1)::int AS last_active_day,
+         WHERE a.player_id = p.player_id AND a.day < s.as_of_day), -1)::int AS last_active_day,
        lr.outcome AS last_outcome
 FROM review_sample s
 JOIN players p ON p.player_id = s.player_id
 LEFT JOIN reviews lr ON lr.id = (
   SELECT v.id FROM reviews v
-  WHERE v.player_id = s.player_id AND v.blind AND v.reviewer = $2 AND v.as_of_day <= $1
+  WHERE v.player_id = s.player_id AND v.blind AND v.reviewer = $1 AND v.as_of_day = s.as_of_day
   ORDER BY v.id DESC LIMIT 1)
-WHERE s.model_version = $3 AND p.first_day < $1
-  AND ($4::text IS NULL OR p.operator_code = $4::text)
-  AND ($5::text IS NULL
-       OR ($5::text = 'pending' AND lr.id IS NULL)
-       OR ($5::text = 'reviewed' AND lr.id IS NOT NULL))
+WHERE s.model_version = $2
+  AND ($3::text IS NULL OR p.operator_code = $3::text)
+  AND ($4::text IS NULL
+       OR ($4::text = 'pending' AND lr.id IS NULL)
+       OR ($4::text = 'reviewed' AND lr.id IS NOT NULL))
 ORDER BY s.position
 `
 
 type ListBlindQueueParams struct {
-	Day          int32
 	Reviewer     string
 	ModelVersion string
 	Operator     pgtype.Text
@@ -130,13 +145,13 @@ type ListBlindQueueRow struct {
 	PlayerID      string
 	OperatorCode  string
 	FirstDay      int32
+	AsOfDay       int32
 	LastActiveDay int32
 	LastOutcome   pgtype.Text
 }
 
 func (q *Queries) ListBlindQueue(ctx context.Context, arg ListBlindQueueParams) ([]ListBlindQueueRow, error) {
 	rows, err := q.db.Query(ctx, listBlindQueue,
-		arg.Day,
 		arg.Reviewer,
 		arg.ModelVersion,
 		arg.Operator,
@@ -153,6 +168,7 @@ func (q *Queries) ListBlindQueue(ctx context.Context, arg ListBlindQueueParams) 
 			&i.PlayerID,
 			&i.OperatorCode,
 			&i.FirstDay,
+			&i.AsOfDay,
 			&i.LastActiveDay,
 			&i.LastOutcome,
 		); err != nil {
@@ -173,7 +189,7 @@ SELECT o.code AS operator_code,
        (count(*) FILTER (WHERE r.band = 'elevated'))::int AS elevated,
        (count(*) FILTER (WHERE r.band = 'low'))::int AS low,
        (count(*) FILTER (WHERE r.band IN ('high', 'elevated') AND EXISTS (
-            SELECT 1 FROM rule_flags f WHERE f.player_id = r.player_id AND f.day <= $1::int)))::int AS flagged_by_rules_too,
+            SELECT 1 FROM rule_flags f WHERE f.player_id = r.player_id AND f.day = $1::int)))::int AS flagged_by_rules_too,
        (count(*) FILTER (WHERE r.player_id IS NOT NULL AND EXISTS (
             SELECT 1 FROM reviews v WHERE v.player_id = r.player_id AND v.as_of_day = $1::int)))::int AS reviewed
 FROM operators o
@@ -272,7 +288,7 @@ SELECT r.player_id, p.operator_code, p.first_day,
        (SELECT s.reasons FROM weekly_scores s
          WHERE s.model_version = r.model_version AND s.player_id = r.player_id AND s.day = r.day)::jsonb AS reasons,
        EXISTS (SELECT 1 FROM rule_flags f
-                WHERE f.player_id = r.player_id AND f.day <= r.day) AS flagged,
+                WHERE f.player_id = r.player_id AND f.day = r.day) AS flagged,
        to_jsonb(ARRAY(SELECT s.score FROM generate_series(r.day - 77, r.day, 7) AS d
                       LEFT JOIN weekly_scores s ON s.model_version = r.model_version
                                                AND s.player_id = r.player_id AND s.day = d
@@ -357,7 +373,7 @@ func (q *Queries) ListQueue(ctx context.Context, arg ListQueueParams) ([]ListQue
 
 const listTimelineDays = `-- name: ListTimelineDays :many
 SELECT a.day, a.deposits_n, a.deposits_eur, a.sessions_n, a.play_minutes, a.net_result_eur,
-       a.chase_sessions_n, a.night_sessions_n, a.end_balance_eur
+       a.chase_sessions_n
 FROM daily_activity a
 WHERE a.player_id = $1 AND a.day < $2
 ORDER BY a.day
@@ -376,8 +392,6 @@ type ListTimelineDaysRow struct {
 	PlayMinutes    float64
 	NetResultEur   float64
 	ChaseSessionsN int32
-	NightSessionsN int32
-	EndBalanceEur  pgtype.Float8
 }
 
 func (q *Queries) ListTimelineDays(ctx context.Context, arg ListTimelineDaysParams) ([]ListTimelineDaysRow, error) {
@@ -397,8 +411,6 @@ func (q *Queries) ListTimelineDays(ctx context.Context, arg ListTimelineDaysPara
 			&i.PlayMinutes,
 			&i.NetResultEur,
 			&i.ChaseSessionsN,
-			&i.NightSessionsN,
-			&i.EndBalanceEur,
 		); err != nil {
 			return nil, err
 		}

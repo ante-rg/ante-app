@@ -31,7 +31,7 @@ export interface paths {
         /**
          * Review queue as of a replay day
          * @description Normal mode: the week's queue, ranked inside each brand, filtered by band and operator. Ordered by rank / rank_of.
-         *     Blind mode: the fixed review sample in position order; score, band, rank, source and reasons are omitted.
+         *     Blind mode: the fixed review sample in position order, each case as of its own week, whatever as_of_day is asked for; score, band, rank, source and reasons are omitted.
          */
         get: operations["getQueue"];
         put?: never;
@@ -108,7 +108,7 @@ export interface paths {
         put?: never;
         /**
          * Save a review
-         * @description Append-only. The reviewer is taken from the authenticated user, not from the body.
+         * @description Append-only. The reviewer is taken from the authenticated user, not from the body. In blind mode the player must be in the review sample and as_of_day must be the case's own week.
          */
         post: operations["createReview"];
         delete?: never;
@@ -206,7 +206,7 @@ export interface components {
             /** @example Deposited 3 or more times in one losing session on 9 of the last 30 days */
             text: string;
             /**
-             * @description Share of the score explained, 0-1
+             * @description In the model's own units, such as log-odds. Use it for the order only, never as a percentage
              * @example 0.46
              */
             weight: number;
@@ -234,6 +234,8 @@ export interface components {
             meta: components["schemas"]["Meta"];
         };
         QueueItem: {
+            /** @description Blind mode only: the week the case is judged in */
+            as_of_day?: number;
             player_id: string;
             operator_code: components["schemas"]["OperatorCode"];
             /** @description Last day with activity before as_of_day */
@@ -251,10 +253,10 @@ export interface components {
             score_trend?: (number | null)[];
             /** @description Text of the top reason. Omitted in blind mode. */
             main_reason?: string;
-            /** @description Omitted in blind mode */
+            /** @description A fixed rule fired in this week. Omitted in blind mode */
             flagged_by_rules?: boolean;
             /**
-             * @description Reviewed means a review saved for this week. In blind mode: a blind review by the caller for this or an earlier week.
+             * @description Reviewed means a review saved for this week. In blind mode: a blind review by the caller for the case's own week.
              * @enum {string}
              */
             review_status: "pending" | "reviewed";
@@ -323,9 +325,6 @@ export interface components {
             /** Format: double */
             net_result_eur?: number;
             chase_sessions_n?: number;
-            night_sessions_n?: number;
-            /** Format: double */
-            end_balance_eur?: number | null;
         };
         TimelineScore: {
             day: number;
@@ -354,7 +353,6 @@ export interface components {
             deposits_eur: number;
             /** Format: double */
             net_result_eur: number;
-            is_night: boolean;
             /** @description Session of 2 h or more, 3 or more deposits, net loss */
             is_chase: boolean;
         };
@@ -524,6 +522,7 @@ export interface components {
     parameters: {
         /** @description A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day. */
         AsOfDay: number;
+        /** @description Blind mode answers as of the case's own week in the review sample, ignoring as_of_day; a player outside the sample is not found. */
         Mode: "normal" | "blind";
         PlayerId: string;
     };
@@ -560,11 +559,12 @@ export interface operations {
             query?: {
                 /** @description A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day. */
                 as_of_day?: components["parameters"]["AsOfDay"];
+                /** @description Blind mode answers as of the case's own week in the review sample, ignoring as_of_day; a player outside the sample is not found. */
                 mode?: components["parameters"]["Mode"];
                 operator?: components["schemas"]["OperatorCode"];
                 /** @description Comma-separated. Ignored in blind mode. */
                 band?: string;
-                /** @description Reviewed means a review saved for this week. In blind mode: a blind review by the caller for this or an earlier week. */
+                /** @description Reviewed means a review saved for this week. In blind mode: a blind review by the caller for the case's own week. */
                 review_status?: "all" | "pending" | "reviewed";
             };
             header?: never;
@@ -592,6 +592,7 @@ export interface operations {
             query?: {
                 /** @description A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day. */
                 as_of_day?: components["parameters"]["AsOfDay"];
+                /** @description Blind mode answers as of the case's own week in the review sample, ignoring as_of_day; a player outside the sample is not found. */
                 mode?: components["parameters"]["Mode"];
             };
             header?: never;
@@ -621,6 +622,7 @@ export interface operations {
             query?: {
                 /** @description A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day. */
                 as_of_day?: components["parameters"]["AsOfDay"];
+                /** @description Blind mode answers as of the case's own week in the review sample, ignoring as_of_day; a player outside the sample is not found. */
                 mode?: components["parameters"]["Mode"];
             };
             header?: never;
@@ -680,6 +682,7 @@ export interface operations {
             query?: {
                 /** @description A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day. */
                 as_of_day?: components["parameters"]["AsOfDay"];
+                /** @description Blind mode answers as of the case's own week in the review sample, ignoring as_of_day; a player outside the sample is not found. */
                 mode?: components["parameters"]["Mode"];
             };
             header?: never;

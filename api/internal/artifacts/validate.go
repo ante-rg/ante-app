@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 )
 
@@ -23,6 +24,8 @@ type validator struct {
 }
 
 const maxLastDay = 36500
+
+var playerID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 func bad(file string, row int, column, rule string) error {
 	return &Error{File: file, Row: row, Column: column, Rule: rule}
@@ -45,8 +48,8 @@ func (fo *Folder) Validate() error {
 func (v *validator) players1() error {
 	err := v.fo.Players(func(row int, p Player) error {
 		switch {
-		case p.PlayerID == "":
-			return bad(FilePlayers, row, "player_id", "must not be empty")
+		case !playerID.MatchString(p.PlayerID):
+			return bad(FilePlayers, row, "player_id", "must be 1 to 64 letters, digits, _ or -")
 		case v.players[p.PlayerID] != nil:
 			return bad(FilePlayers, row, "player_id", "must be unique")
 		case p.OperatorCode == "":
@@ -184,8 +187,6 @@ func (v *validator) activity() error {
 			{"play_minutes", finite(a.PlayMinutes) && a.PlayMinutes >= 0},
 			{"net_result_eur", finite(a.NetResultEUR)},
 			{"chase_sessions_n", a.ChaseSessionsN >= 0},
-			{"night_sessions_n", a.NightSessionsN >= 0},
-			{"end_balance_eur", a.EndBalanceEUR == nil || finite(*a.EndBalanceEUR)},
 		} {
 			if !c.ok {
 				return bad(FileActivity, row, c.name, "must be a finite number, and 0 or more where it is a count or an amount deposited or played")
@@ -274,6 +275,8 @@ func (v *validator) sample() error {
 			return bad(FileSample, row, "source", "must be model, rules or both")
 		case s.Position < 1 || pos[s.Position]:
 			return bad(FileSample, row, "position", "must be 1 or more and unique")
+		case !ps.scoreDays[s.AsOfDay]:
+			return bad(FileSample, row, "as_of_day", "must be a week in which the player has a score")
 		}
 		seen[ps], pos[s.Position] = true, true
 		return nil

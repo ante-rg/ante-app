@@ -43,13 +43,13 @@ func seed(t *testing.T, tx pgx.Tx) {
 		`INSERT INTO weekly_ranks (model_version, day, player_id, operator_code, score, rank, queue_size, band)
 		 VALUES ('test-v0', 7, 'S001', 'P1', 0.2, 1, 1, 'high')`,
 		`INSERT INTO daily_activity (player_id, day, deposits_n, deposits_eur, sessions_n, play_minutes,
-		 net_result_eur, chase_sessions_n, night_sessions_n, end_balance_eur)
-		 VALUES ('S001', 1, 1, 50, 1, 30, -20, 0, 0, 10)`,
+		 net_result_eur, chase_sessions_n)
+		 VALUES ('S001', 1, 1, 50, 1, 30, -20, 0)`,
 		`INSERT INTO sessions (player_id, session_no, day, duration_s, deposits_n, deposits_eur,
-		 net_result_eur, is_night, is_chase) VALUES ('S001', 1, 1, 1800, 1, 50, -20, false, false)`,
+		 net_result_eur, is_chase) VALUES ('S001', 1, 1, 1800, 1, 50, -20, false)`,
 		`INSERT INTO rule_flags (player_id, day, rule_id, rule_text) VALUES ('S001', 2, 'R1', 'test rule')`,
-		`INSERT INTO review_sample (model_version, player_id, source, position)
-		 VALUES ('test-v0', 'S001', 'model', 1)`,
+		`INSERT INTO review_sample (model_version, player_id, source, position, as_of_day)
+		 VALUES ('test-v0', 'S001', 'model', 1, 7)`,
 	}
 	for _, s := range stmts {
 		if _, err := tx.Exec(context.Background(), s); err != nil {
@@ -136,13 +136,14 @@ func TestSchema(t *testing.T) {
 			{"bad source", `WITH p AS (
 				INSERT INTO players (player_id, operator_code, first_day, last_day, session_count, deposit_count)
 				VALUES ('S002', 'P1', 0, 0, 0, 0) RETURNING player_id)
-				INSERT INTO review_sample (model_version, player_id, source, position)
-				SELECT 'test-v0', player_id, 'other', 2 FROM p`, "23514"},
+				INSERT INTO review_sample (model_version, player_id, source, position, as_of_day)
+				SELECT 'test-v0', player_id, 'other', 2, 7 FROM p`, "23514"},
 			{"duplicate position", `WITH p AS (
 				INSERT INTO players (player_id, operator_code, first_day, last_day, session_count, deposit_count)
 				VALUES ('S002', 'P1', 0, 0, 0, 0) RETURNING player_id)
-				INSERT INTO review_sample (model_version, player_id, source, position)
-				SELECT 'test-v0', player_id, 'rules', 1 FROM p`, "23505"},
+				INSERT INTO review_sample (model_version, player_id, source, position, as_of_day)
+				SELECT 'test-v0', player_id, 'rules', 1, 7 FROM p`, "23505"},
+			{"sample week not a cutoff", `UPDATE review_sample SET as_of_day = 8`, "23514"},
 			{"unknown operator", `INSERT INTO players (player_id, operator_code, first_day, last_day, session_count, deposit_count) VALUES ('S003', 'P9', 0, 0, 0, 0)`, "23503"},
 		}
 		for _, c := range cases {

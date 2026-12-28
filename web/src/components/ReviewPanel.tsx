@@ -68,7 +68,11 @@ export function ReviewPanel({ playerId, day, mode }: Props) {
               />
               <span>
                 <strong>{outcomeLabel(o.value)}</strong>
-                <small>{o.hint}</small>
+                <small>
+                  {mode === 'blind' && o.value === 'not_enough_data'
+                    ? 'There is too little activity to judge.'
+                    : o.hint}
+                </small>
               </span>
             </label>
           ))}

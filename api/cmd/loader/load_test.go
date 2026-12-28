@@ -290,6 +290,7 @@ type sampleRow struct {
 	PlayerID string `parquet:"player_id"`
 	Source   string `parquet:"source"`
 	Position int32  `parquet:"position"`
+	AsOfDay  int32  `parquet:"as_of_day"`
 }
 
 func TestLoad_FailureRollsBack(t *testing.T) {
@@ -300,7 +301,7 @@ func TestLoad_FailureRollsBack(t *testing.T) {
 
 	rows := make([]sampleRow, len(ds.Sample))
 	for i, r := range ds.Sample {
-		rows[i] = sampleRow{r.PlayerID, r.Source, r.Position}
+		rows[i] = sampleRow(r)
 	}
 	rows[1].Position = rows[0].Position
 	fh, err := os.Create(filepath.Join(f.Dir, artifacts.FileSample))

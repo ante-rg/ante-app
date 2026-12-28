@@ -67,6 +67,19 @@ func (s *Server) CreateReview(ctx context.Context, req gen.CreateReviewRequestOb
 	if !ok {
 		return nil, errors.New("no authenticated user")
 	}
+	blind := b.Mode == gen.ReviewCreateModeBlind
+	if blind {
+		own, err := s.sampleDay(ctx, m, req.PlayerId)
+		if errors.Is(err, errPlayerNotFound) {
+			return gen.CreateReview404JSONResponse{NotFoundJSONResponse: gen.NotFoundJSONResponse(playerNotFound())}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if day != own {
+			return invalid("as_of_day must be the case's own week in the review sample"), nil
+		}
+	}
 	q := store.New(s.DB)
 	known, err := q.HasHistoryBefore(ctx, store.HasHistoryBeforeParams{PlayerID: req.PlayerId, Day: day})
 	if err != nil {
@@ -77,7 +90,7 @@ func (s *Server) CreateReview(ctx context.Context, req gen.CreateReviewRequestOb
 	}
 	r, err := q.InsertReview(ctx, store.InsertReviewParams{
 		PlayerID: req.PlayerId, AsOfDay: day, Outcome: string(b.Outcome), Note: note,
-		Reviewer: email, Blind: b.Mode == gen.ReviewCreateModeBlind, ModelVersion: m.Version,
+		Reviewer: email, Blind: blind, ModelVersion: m.Version,
 	})
 	if err != nil {
 		return nil, err
@@ -110,6 +123,13 @@ func (s *Server) ListPlayerReviews(ctx context.Context, req gen.ListPlayerReview
 			if !ok {
 				return nil, errors.New("no authenticated user")
 			}
+			if day, err = s.sampleDay(ctx, m, req.PlayerId); errors.Is(err, errPlayerNotFound) {
+				return gen.ListPlayerReviews404JSONResponse{NotFoundJSONResponse: gen.NotFoundJSONResponse(playerNotFound())}, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			params.Day = day
 			params.BlindReviewer = pgtype.Text{String: email, Valid: true}
 		}
 	}

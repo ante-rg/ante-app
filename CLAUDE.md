@@ -130,7 +130,7 @@ On `main`, the `publish` job in `ci.yml` builds and pushes, only after the other
 - Contract first: change `openapi.yaml`, run `make gen`, then implement. Handlers implement the generated interface.
 - `day` is whole UTC days since `day_zero` in the model card, a Monday common to all players. A score or a rank exists only at a cutoff, a day divisible by 7. Files, database and API use integers; the web turns them into dates only in `web/src/format.ts`.
 - Every dashboard GET takes `as_of_day`, a cutoff. Activity on or after that day must never reach the client.
-- Blind mode is enforced in the API by omitting fields, never by hiding them in the UI.
+- Blind mode is enforced in the API by omitting fields, never by hiding them in the UI. Each blind case is answered as of its own `as_of_day` from the review sample, whatever week is asked for.
 - `reviews` is append-only. No update or delete endpoints.
 - The backend never writes reason text. It returns what the DS artifacts contain.
 - Never commit `*.parquet`, `artifacts/`, `.env`, or any real data. Fixtures are synthetic.

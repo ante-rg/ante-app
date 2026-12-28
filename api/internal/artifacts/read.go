@@ -24,20 +24,19 @@ type Score struct {
 }
 
 type Activity struct {
-	PlayerID                       string
-	Day, DepositsN                 int32
-	DepositsEUR                    float64
-	SessionsN                      int32
-	PlayMinutes, NetResultEUR      float64
-	ChaseSessionsN, NightSessionsN int32
-	EndBalanceEUR                  *float64
+	PlayerID                  string
+	Day, DepositsN            int32
+	DepositsEUR               float64
+	SessionsN                 int32
+	PlayMinutes, NetResultEUR float64
+	ChaseSessionsN            int32
 }
 
 type Session struct {
 	PlayerID                             string
 	SessionNo, Day, DurationS, DepositsN int32
 	DepositsEUR, NetResultEUR            float64
-	IsNight, IsChase                     bool
+	IsChase                              bool
 }
 
 type RuleFlag struct {
@@ -48,8 +47,8 @@ type RuleFlag struct {
 }
 
 type Sample struct {
-	PlayerID, Source string
-	Position         int32
+	PlayerID, Source  string
+	Position, AsOfDay int32
 }
 
 const chunkRows = 1024
@@ -71,9 +70,7 @@ func (d *dec) fail(i int, rule string) {
 func (d *dec) value(i int) (parquet.Value, bool) {
 	v := d.vals[i]
 	if v.IsNull() {
-		if !d.cols[i].nullable {
-			d.fail(i, "must not be null")
-		}
+		d.fail(i, "must not be null")
 		return v, false
 	}
 	return v, true
@@ -116,14 +113,6 @@ func (d *dec) float(i int) float64 {
 		return float64(v.Float())
 	}
 	return v.Double()
-}
-
-func (d *dec) optFloat(i int) *float64 {
-	if d.vals[i].IsNull() {
-		return nil
-	}
-	x := d.float(i)
-	return &x
 }
 
 func (d *dec) bool(i int) bool {
@@ -211,14 +200,14 @@ func (fo *Folder) Scores(fn func(row int, v Score) error) error {
 func (fo *Folder) Activity(fn func(row int, v Activity) error) error {
 	return scan(fo, FileActivity, colsActivity, func(d *dec) Activity {
 		return Activity{d.str(0), d.int(1), d.int(2), d.float(3), d.int(4), d.float(5), d.float(6),
-			d.int(7), d.int(8), d.optFloat(9)}
+			d.int(7)}
 	}, fn)
 }
 
 func (fo *Folder) Sessions(fn func(row int, v Session) error) error {
 	return scan(fo, FileSessions, colsSessions, func(d *dec) Session {
 		return Session{d.str(0), d.int(1), d.int(2), d.int(3), d.int(4), d.float(5), d.float(6),
-			d.bool(7), d.bool(8)}
+			d.bool(7)}
 	}, fn)
 }
 
@@ -230,6 +219,6 @@ func (fo *Folder) RuleFlags(fn func(row int, v RuleFlag) error) error {
 
 func (fo *Folder) Sample(fn func(row int, v Sample) error) error {
 	return scan(fo, FileSample, colsSample, func(d *dec) Sample {
-		return Sample{d.str(0), d.str(1), d.int(2)}
+		return Sample{d.str(0), d.str(1), d.int(2), d.int(3)}
 	}, fn)
 }

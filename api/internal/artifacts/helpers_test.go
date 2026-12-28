@@ -58,7 +58,6 @@ type sessionOptDuration struct {
 	DepositsN    int32   `parquet:"deposits_n"`
 	DepositsEUR  float64 `parquet:"deposits_eur"`
 	NetResultEUR float64 `parquet:"net_result_eur"`
-	IsNight      bool    `parquet:"is_night"`
 	IsChase      bool    `parquet:"is_chase"`
 }
 
@@ -70,7 +69,6 @@ type sessionNoChase struct {
 	DepositsN    int32   `parquet:"deposits_n"`
 	DepositsEUR  float64 `parquet:"deposits_eur"`
 	NetResultEUR float64 `parquet:"net_result_eur"`
-	IsNight      bool    `parquet:"is_night"`
 }
 
 type sessionExtra struct {

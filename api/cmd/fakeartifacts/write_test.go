@@ -16,10 +16,10 @@ import (
 var parquetColumns = map[string][]string{
 	"players":        {"player_id", "operator_code", "first_day", "last_day", "session_count", "deposit_count"},
 	"weekly_scores":  {"player_id", "day", "score", "reasons"},
-	"daily_activity": {"player_id", "day", "deposits_n", "deposits_eur", "sessions_n", "play_minutes", "net_result_eur", "chase_sessions_n", "night_sessions_n", "end_balance_eur"},
-	"sessions":       {"player_id", "session_no", "day", "duration_s", "deposits_n", "deposits_eur", "net_result_eur", "is_night", "is_chase"},
+	"daily_activity": {"player_id", "day", "deposits_n", "deposits_eur", "sessions_n", "play_minutes", "net_result_eur", "chase_sessions_n"},
+	"sessions":       {"player_id", "session_no", "day", "duration_s", "deposits_n", "deposits_eur", "net_result_eur", "is_chase"},
 	"rule_flags":     {"player_id", "day", "rule_id", "rule_text"},
-	"review_sample":  {"player_id", "source", "position"},
+	"review_sample":  {"player_id", "source", "position", "as_of_day"},
 }
 
 var allFiles = []string{"players.parquet", "weekly_scores.parquet", "daily_activity.parquet", "sessions.parquet", "rule_flags.parquet", "review_sample.parquet", "model_card.json"}
@@ -87,7 +87,7 @@ func TestRun_WritesAllFiles(t *testing.T) {
 	}
 	want := ds.Scores[0]
 	var rs []fakeartifacts.Reason
-	if err := json.Unmarshal([]byte(rows[0].Reasons), &rs); err != nil || len(rs) != 3 ||
+	if err := json.Unmarshal([]byte(rows[0].Reasons), &rs); err != nil || len(rs) != len(want.Reasons) ||
 		rows[0].PlayerID != want.PlayerID || rows[0].Day != want.Day || rows[0].Score != want.Score {
 		t.Errorf("first row = %+v (err %v), want %+v", rows[0], err, want)
 	}

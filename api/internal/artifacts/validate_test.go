@@ -32,29 +32,25 @@ type sRowNull struct {
 const flagDay = 63
 
 type aRow struct {
-	PlayerID       string   `parquet:"player_id"`
-	Day            int32    `parquet:"day"`
-	DepositsN      int32    `parquet:"deposits_n"`
-	DepositsEUR    float64  `parquet:"deposits_eur"`
-	SessionsN      int32    `parquet:"sessions_n"`
-	PlayMinutes    float64  `parquet:"play_minutes"`
-	NetResultEUR   float64  `parquet:"net_result_eur"`
-	ChaseSessionsN int32    `parquet:"chase_sessions_n"`
-	NightSessionsN int32    `parquet:"night_sessions_n"`
-	EndBalanceEUR  *float64 `parquet:"end_balance_eur,optional"`
+	PlayerID       string  `parquet:"player_id"`
+	Day            int32   `parquet:"day"`
+	DepositsN      int32   `parquet:"deposits_n"`
+	DepositsEUR    float64 `parquet:"deposits_eur"`
+	SessionsN      int32   `parquet:"sessions_n"`
+	PlayMinutes    float64 `parquet:"play_minutes"`
+	NetResultEUR   float64 `parquet:"net_result_eur"`
+	ChaseSessionsN int32   `parquet:"chase_sessions_n"`
 }
 
 type aRow32 struct {
-	PlayerID       string   `parquet:"player_id"`
-	Day            int32    `parquet:"day"`
-	DepositsN      int32    `parquet:"deposits_n"`
-	DepositsEUR    float64  `parquet:"deposits_eur"`
-	SessionsN      int32    `parquet:"sessions_n"`
-	PlayMinutes    float32  `parquet:"play_minutes"`
-	NetResultEUR   float64  `parquet:"net_result_eur"`
-	ChaseSessionsN int32    `parquet:"chase_sessions_n"`
-	NightSessionsN int32    `parquet:"night_sessions_n"`
-	EndBalanceEUR  *float64 `parquet:"end_balance_eur,optional"`
+	PlayerID       string  `parquet:"player_id"`
+	Day            int32   `parquet:"day"`
+	DepositsN      int32   `parquet:"deposits_n"`
+	DepositsEUR    float64 `parquet:"deposits_eur"`
+	SessionsN      int32   `parquet:"sessions_n"`
+	PlayMinutes    float32 `parquet:"play_minutes"`
+	NetResultEUR   float64 `parquet:"net_result_eur"`
+	ChaseSessionsN int32   `parquet:"chase_sessions_n"`
 }
 
 type ssRow struct {
@@ -65,7 +61,6 @@ type ssRow struct {
 	DepositsN    int32   `parquet:"deposits_n"`
 	DepositsEUR  float64 `parquet:"deposits_eur"`
 	NetResultEUR float64 `parquet:"net_result_eur"`
-	IsNight      bool    `parquet:"is_night"`
 	IsChase      bool    `parquet:"is_chase"`
 }
 
@@ -80,6 +75,7 @@ type smRow struct {
 	PlayerID string `parquet:"player_id"`
 	Source   string `parquet:"source"`
 	Position int32  `parquet:"position"`
+	AsOfDay  int32  `parquet:"as_of_day"`
 }
 
 func collect[R, T any](t *testing.T, it func(func(int, R) error) error, conv func(R) T) []T {
@@ -164,6 +160,18 @@ func TestValidate_DuplicatePlayer(t *testing.T) {
 		rows[1] = rows[0]
 		writeFile(t, dir, FilePlayers, rows)
 	}, Error{File: FilePlayers, Row: 2, Column: "player_id"})
+}
+
+func TestValidate_PlayerIDFormat(t *testing.T) {
+	for name, id := range map[string]string{"empty": "", "slash": "a/b", "too long": strings.Repeat("a", 65)} {
+		t.Run(name, func(t *testing.T) {
+			check(t, func(dir string, fo *Folder) {
+				rows := playerRows(t, fo)
+				rows[0].PlayerID = id
+				writeFile(t, dir, FilePlayers, rows)
+			}, Error{File: FilePlayers, Row: 1, Column: "player_id"})
+		})
+	}
 }
 
 func TestValidate_NoPlayers(t *testing.T) {
@@ -388,7 +396,7 @@ func TestValidate_NegativeDeposits(t *testing.T) {
 }
 
 func TestValidate_NegativeNetResultAllowed(t *testing.T) {
-	passes(t, editActivity(t, func(a *aRow) { a.NetResultEUR = -50; a.EndBalanceEUR = ptr(-3.0) }))
+	passes(t, editActivity(t, func(a *aRow) { a.NetResultEUR = -50 }))
 }
 
 func TestValidate_InfMinutes(t *testing.T) {
@@ -400,7 +408,7 @@ func TestValidate_NaNFloat32Minutes(t *testing.T) {
 	check(t, func(dir string, fo *Folder) {
 		rows := collect(t, fo.Activity, func(a Activity) aRow32 {
 			return aRow32{a.PlayerID, a.Day, a.DepositsN, a.DepositsEUR, a.SessionsN, float32(a.PlayMinutes),
-				a.NetResultEUR, a.ChaseSessionsN, a.NightSessionsN, a.EndBalanceEUR}
+				a.NetResultEUR, a.ChaseSessionsN}
 		})
 		rows[0].PlayMinutes = float32(math.NaN())
 		writeFile(t, dir, FileActivity, rows)
@@ -457,6 +465,12 @@ func TestValidate_EmptyRuleText(t *testing.T) {
 }
 
 func sampleOf(t *testing.T, fo *Folder, src [3]string, pos [3]int32, same bool) []smRow {
+	firstScore := map[string]int32{}
+	for _, s := range scoreRows(t, fo) {
+		if _, ok := firstScore[s.PlayerID]; !ok {
+			firstScore[s.PlayerID] = s.Day
+		}
+	}
 	ps := playerRows(t, fo)
 	rows := make([]smRow, 3)
 	for k := range rows {
@@ -464,9 +478,23 @@ func sampleOf(t *testing.T, fo *Folder, src [3]string, pos [3]int32, same bool) 
 		if same {
 			id = ps[0].PlayerID
 		}
-		rows[k] = smRow{id, src[k], pos[k]}
+		rows[k] = smRow{id, src[k], pos[k], firstScore[id]}
 	}
 	return rows
+}
+
+func TestValidate_SampleWeek(t *testing.T) {
+	src, pos := [3]string{"model", "rules", "both"}, [3]int32{1, 2, 3}
+	passes(t, func(dir string, fo *Folder) { writeFile(t, dir, FileSample, sampleOf(t, fo, src, pos, false)) })
+	for name, day := range map[string]int32{"not a Monday": 1, "a week without a score": 7 * 1000} {
+		t.Run(name, func(t *testing.T) {
+			check(t, func(dir string, fo *Folder) {
+				rows := sampleOf(t, fo, src, pos, false)
+				rows[1].AsOfDay = day
+				writeFile(t, dir, FileSample, rows)
+			}, Error{File: FileSample, Row: 2, Column: "as_of_day"})
+		})
+	}
 }
 
 func TestValidate_BadSource(t *testing.T) {

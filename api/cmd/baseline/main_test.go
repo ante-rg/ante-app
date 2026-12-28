@@ -159,7 +159,7 @@ func TestRun_DefaultDayIsLastCutoff(t *testing.T) {
 	}
 	limits, _ := card["limits"].([]any)
 	for _, want := range []string{
-		"Look-back windows of 7 and 30 days start 1 hour earlier than the protocol's, because activity is stored per day.",
+		"The 30-day look-back window starts 1 hour earlier than the protocol's, because activity is stored per day.",
 		"In a queue of fewer than 20 players the high band can be one player, which is more than 5% of the queue, so an early high date can come from a small queue.",
 		"The default week, 29 August 2022, has no complete 30-day follow-up in the data and is outside the evaluation.",
 	} {

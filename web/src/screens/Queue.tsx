@@ -18,7 +18,7 @@ const playerNoun = (n: number) => (n === 1 ? 'player' : 'players');
 
 function emptyText(blind: boolean, operator?: string, reviewStatus?: string): string {
   if (!operator && !reviewStatus) {
-    return blind ? 'No review sample to show for this week.' : 'No players in the queue for this week.';
+    return blind ? 'No review sample to show.' : 'No players in the queue for this week.';
   }
   if (reviewStatus || blind) return 'No players match these filters. Choose "All operators" or another review status.';
   return 'No players match these filters. Choose "All operators" or another band.';
@@ -99,6 +99,7 @@ function Row({ item, blind, blindCase }: { item: QueueItem; blind: boolean; blin
           <td>{blindCase}</td>
           <td className="pid">{item.player_id}</td>
           <td>{item.operator_code}</td>
+          <td className="r">{item.as_of_day != null && dateOf(item.as_of_day)}</td>
           {activeCell}
           {reviewCell}
         </>
@@ -164,7 +165,7 @@ export function QueueScreen() {
           <h1 id="q-title">Review queue</h1>
           <p className="soft">
             {blind ? (
-              `The fixed review sample, shown with data from before ${dateOf(shown)}.`
+              'The fixed review sample. Each case is judged as of its own week.'
             ) : (
               <>
                 {data ? `${formatCount(playerTotal(data.counts))} ${playerNoun(playerTotal(data.counts))}` : 'Players'}{' '}
@@ -242,7 +243,8 @@ export function QueueScreen() {
         {blind && (
           <p className="blindnote">
             Blind review shows the fixed review sample in random order. The server leaves out score, band, rank and
-            reasons, so you judge each case from its activity alone.
+            reasons, so you judge each case from its activity alone. A case shows activity before its own week, whatever
+            week is selected.
           </p>
         )}
 
@@ -265,6 +267,7 @@ export function QueueScreen() {
                       <th>Case</th>
                       <th>Player</th>
                       <th>Operator</th>
+                      <th className="r">Week</th>
                       <th className="r">Last active</th>
                       <th>Your review</th>
                     </tr>
@@ -289,14 +292,14 @@ export function QueueScreen() {
                   ))}
                   {!data && (
                     <tr>
-                      <td colSpan={blind ? 5 : 10} className="soft">
+                      <td colSpan={blind ? 6 : 10} className="soft">
                         Loading the queue…
                       </td>
                     </tr>
                   )}
                   {data?.items.length === 0 && (
                     <tr>
-                      <td colSpan={blind ? 5 : 10} className="soft">
+                      <td colSpan={blind ? 6 : 10} className="soft">
                         {emptyText(blind, operator, reviewStatus)}
                       </td>
                     </tr>

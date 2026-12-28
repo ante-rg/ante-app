@@ -59,10 +59,18 @@ const blindBody = {
   counts: {},
   meta: replayBody.meta,
   items: [
-    { player_id: 'S02', operator_code: 'P2', days_observed: 70, last_active_day: 83, review_status: 'pending' },
+    {
+      player_id: 'S02',
+      operator_code: 'P2',
+      as_of_day: 91,
+      days_observed: 70,
+      last_active_day: 83,
+      review_status: 'pending',
+    },
     {
       player_id: 'S01',
       operator_code: 'P1',
+      as_of_day: 77,
       days_observed: 70,
       review_status: 'reviewed',
       last_outcome: 'not_enough_data',
@@ -427,7 +435,7 @@ describe('QueueScreen', () => {
       blindApi();
       renderApp('/?mode=blind');
       await screen.findByRole('row', { name: 'Open case S01' });
-      expect(screen.getByText('The fixed review sample, shown with data from before 25 Mar 2024.')).toBeInTheDocument();
+      expect(screen.getByText('The fixed review sample. Each case is judged as of its own week.')).toBeInTheDocument();
       expect(screen.queryByText(/relative priority/)).toBeNull();
     });
 
@@ -447,12 +455,13 @@ describe('QueueScreen', () => {
       await screen.findByRole('row', { name: 'Open case S01' });
       expect(screen.getByText(/Blind review shows the fixed review sample in random order/)).toBeInTheDocument();
       const heads = screen.getAllByRole('columnheader').map((h) => h.textContent);
-      expect(heads).toEqual(['Case', 'Player', 'Operator', 'Last active', 'Your review']);
+      expect(heads).toEqual(['Case', 'Player', 'Operator', 'Week', 'Last active', 'Your review']);
       const rows = screen.getAllByRole('row').slice(1);
       expect(rows[0].querySelectorAll('td')[0]).toHaveTextContent('1');
       expect(rows[1].querySelectorAll('td')[0]).toHaveTextContent('2');
       expect(rows[0]).toHaveTextContent('24 Mar 2024');
-      expect(rows[1].querySelectorAll('td')[3]).toHaveTextContent(/^$/);
+      expect(rows.map((r) => r.querySelectorAll('td')[3].textContent)).toEqual(['1 Apr 2024', '18 Mar 2024']);
+      expect(rows[1].querySelectorAll('td')[4]).toHaveTextContent(/^$/);
       expect(rows[0]).toHaveTextContent('To review');
       expect(rows[1]).toHaveTextContent('Not enough data');
       expect(screen.queryByRole('button', { name: 'High' })).toBeNull();
@@ -491,7 +500,7 @@ describe('QueueScreen', () => {
     it('says no sample is loaded for an empty unfiltered blind list', async () => {
       blindApi({ ...blindBody, items: [] });
       renderApp('/?week=2024-03-25&mode=blind');
-      expect(await screen.findByText('No review sample to show for this week.')).toBeInTheDocument();
+      expect(await screen.findByText('No review sample to show.')).toBeInTheDocument();
     });
 
     it('keeps the filters copy for an empty blind list with a review filter', async () => {
