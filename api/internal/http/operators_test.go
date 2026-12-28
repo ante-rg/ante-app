@@ -74,7 +74,7 @@ func TestOperators_DayCutoff(t *testing.T) {
 	_, _, rows := operatorRows(t, s, "?as_of_day=14")
 	wantRow(t, rows, "P1", []int{10, 1, 1, 8, 1, 1})
 	_, _, rows = operatorRows(t, s, "?as_of_day=21")
-	wantRow(t, rows, "P1", []int{10, 1, 1, 8, 2, 1})
+	wantRow(t, rows, "P1", []int{10, 1, 1, 8, 1, 1})
 	wantRow(t, rows, "P2", []int{9, 1, 1, 7, 0, 0})
 }
 

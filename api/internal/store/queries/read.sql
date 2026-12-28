@@ -12,7 +12,7 @@ SELECT r.player_id, p.operator_code, p.first_day,
        (SELECT s.reasons FROM weekly_scores s
          WHERE s.model_version = r.model_version AND s.player_id = r.player_id AND s.day = r.day)::jsonb AS reasons,
        EXISTS (SELECT 1 FROM rule_flags f
-                WHERE f.player_id = r.player_id AND f.day <= r.day) AS flagged,
+                WHERE f.player_id = r.player_id AND f.day = r.day) AS flagged,
        to_jsonb(ARRAY(SELECT s.score FROM generate_series(r.day - 77, r.day, 7) AS d
                       LEFT JOIN weekly_scores s ON s.model_version = r.model_version
                                                AND s.player_id = r.player_id AND s.day = d
@@ -76,7 +76,7 @@ ORDER BY min(f.day), f.rule_id;
 
 -- name: ListTimelineDays :many
 SELECT a.day, a.deposits_n, a.deposits_eur, a.sessions_n, a.play_minutes, a.net_result_eur,
-       a.chase_sessions_n, a.night_sessions_n, a.end_balance_eur
+       a.chase_sessions_n
 FROM daily_activity a
 WHERE a.player_id = @player_id AND a.day < @day
 ORDER BY a.day;
@@ -88,22 +88,25 @@ WHERE r.model_version = @model_version AND r.player_id = @player_id AND r.day <=
 ORDER BY r.day;
 
 -- name: ListBlindQueue :many
-SELECT s.player_id, p.operator_code, p.first_day,
+SELECT s.player_id, p.operator_code, p.first_day, s.as_of_day,
        coalesce((SELECT max(a.day) FROM daily_activity a
-         WHERE a.player_id = p.player_id AND a.day < @day), -1)::int AS last_active_day,
+         WHERE a.player_id = p.player_id AND a.day < s.as_of_day), -1)::int AS last_active_day,
        lr.outcome AS last_outcome
 FROM review_sample s
 JOIN players p ON p.player_id = s.player_id
 LEFT JOIN reviews lr ON lr.id = (
   SELECT v.id FROM reviews v
-  WHERE v.player_id = s.player_id AND v.blind AND v.reviewer = @reviewer AND v.as_of_day <= @day
+  WHERE v.player_id = s.player_id AND v.blind AND v.reviewer = @reviewer AND v.as_of_day = s.as_of_day
   ORDER BY v.id DESC LIMIT 1)
-WHERE s.model_version = @model_version AND p.first_day < @day
+WHERE s.model_version = @model_version
   AND (sqlc.narg(operator)::text IS NULL OR p.operator_code = sqlc.narg(operator)::text)
   AND (sqlc.narg(review_status)::text IS NULL
        OR (sqlc.narg(review_status)::text = 'pending' AND lr.id IS NULL)
        OR (sqlc.narg(review_status)::text = 'reviewed' AND lr.id IS NOT NULL))
 ORDER BY s.position;
+
+-- name: GetSampleDay :one
+SELECT as_of_day FROM review_sample WHERE model_version = @model_version AND player_id = @player_id;
 
 -- name: ListOperatorSummaries :many
 SELECT o.code AS operator_code,
@@ -112,7 +115,7 @@ SELECT o.code AS operator_code,
        (count(*) FILTER (WHERE r.band = 'elevated'))::int AS elevated,
        (count(*) FILTER (WHERE r.band = 'low'))::int AS low,
        (count(*) FILTER (WHERE r.band IN ('high', 'elevated') AND EXISTS (
-            SELECT 1 FROM rule_flags f WHERE f.player_id = r.player_id AND f.day <= @day::int)))::int AS flagged_by_rules_too,
+            SELECT 1 FROM rule_flags f WHERE f.player_id = r.player_id AND f.day = @day::int)))::int AS flagged_by_rules_too,
        (count(*) FILTER (WHERE r.player_id IS NOT NULL AND EXISTS (
             SELECT 1 FROM reviews v WHERE v.player_id = r.player_id AND v.as_of_day = @day::int)))::int AS reviewed
 FROM operators o

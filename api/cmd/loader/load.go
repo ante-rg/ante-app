@@ -113,19 +113,19 @@ func load(ctx context.Context, pool *pgxpool.Pool, f *artifacts.Folder) (map[str
 	}
 	if n["daily_activity"], err = copyTable(ctx, tx, "daily_activity",
 		[]string{"player_id", "day", "deposits_n", "deposits_eur", "sessions_n", "play_minutes",
-			"net_result_eur", "chase_sessions_n", "night_sessions_n", "end_balance_eur"},
+			"net_result_eur", "chase_sessions_n"},
 		f.Activity, func(a artifacts.Activity) []any {
 			return []any{a.PlayerID, a.Day, a.DepositsN, a.DepositsEUR, a.SessionsN, a.PlayMinutes,
-				a.NetResultEUR, a.ChaseSessionsN, a.NightSessionsN, a.EndBalanceEUR}
+				a.NetResultEUR, a.ChaseSessionsN}
 		}); err != nil {
 		return nil, err
 	}
 	if n["sessions"], err = copyTable(ctx, tx, "sessions",
 		[]string{"player_id", "session_no", "day", "duration_s", "deposits_n", "deposits_eur",
-			"net_result_eur", "is_night", "is_chase"},
+			"net_result_eur", "is_chase"},
 		f.Sessions, func(s artifacts.Session) []any {
 			return []any{s.PlayerID, s.SessionNo, s.Day, s.DurationS, s.DepositsN, s.DepositsEUR,
-				s.NetResultEUR, s.IsNight, s.IsChase}
+				s.NetResultEUR, s.IsChase}
 		}); err != nil {
 		return nil, err
 	}
@@ -153,8 +153,10 @@ func load(ctx context.Context, pool *pgxpool.Pool, f *artifacts.Folder) (map[str
 		return nil, err
 	}
 	if n["review_sample"], err = copyTable(ctx, tx, "review_sample",
-		[]string{"model_version", "player_id", "source", "position"},
-		f.Sample, func(s artifacts.Sample) []any { return []any{f.ModelVersion, s.PlayerID, s.Source, s.Position} }); err != nil {
+		[]string{"model_version", "player_id", "source", "position", "as_of_day"},
+		f.Sample, func(s artifacts.Sample) []any {
+			return []any{f.ModelVersion, s.PlayerID, s.Source, s.Position, s.AsOfDay}
+		}); err != nil {
 		return nil, err
 	}
 	if n["weekly_ranks"], err = q.FillWeeklyRanks(ctx, f.ModelVersion); err != nil {

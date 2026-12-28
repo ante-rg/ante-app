@@ -17,15 +17,14 @@ import (
 type fxActivity struct {
 	Day                                    int32
 	DepositsN, SessionsN                   int32
-	ChaseSessionsN, NightSessionsN         int32
+	ChaseSessionsN                         int32
 	DepositsEUR, PlayMinutes, NetResultEUR float64
-	EndBalanceEUR                          *float64
 }
 
 type fxSession struct {
 	SessionNo, Day, DurationS, DepositsN int32
 	DepositsEUR, NetResultEUR            float64
-	IsNight, IsChase                     bool
+	IsChase                              bool
 }
 
 type fxPlayer struct {
@@ -48,6 +47,7 @@ type fxFlag struct {
 type fxSample struct {
 	PlayerID, Source string
 	Position         int32
+	AsOfDay          int32
 }
 
 type fixture struct {
@@ -117,16 +117,16 @@ func seed(t *testing.T, ctx context.Context, pool *pgxpool.Pool, f *fixture) {
 		}
 		for _, a := range p.Activity {
 			exec(`INSERT INTO daily_activity (player_id, day, deposits_n, deposits_eur, sessions_n, play_minutes,
-			        net_result_eur, chase_sessions_n, night_sessions_n, end_balance_eur)
-			      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			        net_result_eur, chase_sessions_n)
+			      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 				p.ID, a.Day, a.DepositsN, a.DepositsEUR, a.SessionsN, a.PlayMinutes, a.NetResultEUR,
-				a.ChaseSessionsN, a.NightSessionsN, a.EndBalanceEUR)
+				a.ChaseSessionsN)
 		}
 		for _, s := range p.Sessions {
 			exec(`INSERT INTO sessions (player_id, session_no, day, duration_s, deposits_n, deposits_eur,
-			        net_result_eur, is_night, is_chase)
-			      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-				p.ID, s.SessionNo, s.Day, s.DurationS, s.DepositsN, s.DepositsEUR, s.NetResultEUR, s.IsNight, s.IsChase)
+			        net_result_eur, is_chase)
+			      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+				p.ID, s.SessionNo, s.Day, s.DurationS, s.DepositsN, s.DepositsEUR, s.NetResultEUR, s.IsChase)
 		}
 		for _, day := range p.Flags {
 			exec(`INSERT INTO rule_flags (player_id, day, rule_id, rule_text)
@@ -138,7 +138,7 @@ func seed(t *testing.T, ctx context.Context, pool *pgxpool.Pool, f *fixture) {
 		}
 	}
 	for _, r := range f.Sample {
-		exec(`INSERT INTO review_sample (model_version, player_id, source, position) VALUES ($1, $2, $3, $4)`,
-			v, r.PlayerID, r.Source, r.Position)
+		exec(`INSERT INTO review_sample (model_version, player_id, source, position, as_of_day) VALUES ($1, $2, $3, $4, $5)`,
+			v, r.PlayerID, r.Source, r.Position, r.AsOfDay)
 	}
 }

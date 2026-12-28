@@ -35,8 +35,6 @@ type activityRow struct {
 	PlayMinutes    float64 `parquet:"play_minutes"`
 	NetResultEUR   float64 `parquet:"net_result_eur"`
 	ChaseSessionsN int32   `parquet:"chase_sessions_n"`
-	NightSessionsN int32   `parquet:"night_sessions_n"`
-	EndBalanceEUR  float64 `parquet:"end_balance_eur"`
 }
 
 type sessionRow struct {
@@ -47,7 +45,6 @@ type sessionRow struct {
 	DepositsN    int32   `parquet:"deposits_n"`
 	DepositsEUR  float64 `parquet:"deposits_eur"`
 	NetResultEUR float64 `parquet:"net_result_eur"`
-	IsNight      bool    `parquet:"is_night"`
 	IsChase      bool    `parquet:"is_chase"`
 }
 
@@ -62,6 +59,7 @@ type sampleRow struct {
 	PlayerID string `parquet:"player_id"`
 	Source   string `parquet:"source"`
 	Position int32  `parquet:"position"`
+	AsOfDay  int32  `parquet:"as_of_day"`
 }
 
 type CardMetric struct {
@@ -110,12 +108,12 @@ func writeAll(dir string, ds Dataset) error {
 	act := make([]activityRow, len(ds.Activity))
 	for i, a := range ds.Activity {
 		act[i] = activityRow{a.PlayerID, a.Day, a.DepositsN, a.DepositsEUR, a.SessionsN, a.PlayMinutes,
-			a.NetResultEUR, a.ChaseSessionsN, a.NightSessionsN, a.EndBalanceEUR}
+			a.NetResultEUR, a.ChaseSessionsN}
 	}
 	sess := make([]sessionRow, len(ds.Sessions))
 	for i, s := range ds.Sessions {
 		sess[i] = sessionRow{s.PlayerID, s.No, s.Day, s.DurationS, s.DepositsN, s.DepositsEUR,
-			s.NetResultEUR, s.IsNight, s.IsChase}
+			s.NetResultEUR, s.IsChase}
 	}
 	flags := make([]flagRow, len(ds.RuleFlags))
 	for i, f := range ds.RuleFlags {

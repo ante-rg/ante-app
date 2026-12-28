@@ -103,6 +103,8 @@ describe('ReviewPanel', () => {
     const { posts, gets } = setup({ mode: 'blind' });
     await screen.findByText('None yet.');
     expect(String(gets()[0][0])).toContain('mode=blind');
+    expect(screen.queryByText('Look again in a later week.')).toBeNull();
+    expect(screen.getByText('There is too little activity to judge.')).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText(/No concern/));
     fireEvent.click(screen.getByRole('button', { name: 'Save review' }));
     await waitFor(() => expect(posts()).toHaveLength(1));

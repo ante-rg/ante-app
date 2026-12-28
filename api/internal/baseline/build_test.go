@@ -99,8 +99,8 @@ func TestBuild_Sessions(t *testing.T) {
 	if len(ss) != 5 {
 		t.Fatalf("got %d sessions: %+v", len(ss), ss)
 	}
-	if !ss[0].IsNight || ss[0].DurationS != 59*60 || !ss[1].IsNight || ss[2].IsNight || ss[0].No != 1 || ss[1].No != 2 {
-		t.Errorf("night/duration: %+v %+v %+v", ss[0], ss[1], ss[2])
+	if ss[0].DurationS != 59*60 || ss[0].No != 1 || ss[1].No != 2 {
+		t.Errorf("duration/number: %+v %+v", ss[0], ss[1])
 	}
 	if !ss[3].IsChase || ss[3].DepositsN != 3 || ss[3].DurationS != 9000 || ss[3].NetResultEUR != -4 {
 		t.Errorf("chase: %+v", ss[3])
@@ -128,13 +128,6 @@ func TestBuild_MoneyAndCurrency(t *testing.T) {
 	}
 	if ss[1].NetResultEUR != -2.23 || ss[1].DepositsN != 0 || ss[1].DepositsEUR != 0 || ss[1].DurationS != 0 {
 		t.Errorf("round: %+v", ss[1])
-	}
-}
-
-func TestBuild_ConvertedBalanceIsRounded(t *testing.T) {
-	_, _, act := built(t, "PLN", []csvRow{r(1, "2021-11-10T10:00:00Z", "ROUND", "1", "0", "", "100.00")})
-	if len(act) != 1 || act[0].EndBalanceEUR != 22.31 {
-		t.Errorf("activity: %+v, want EndBalanceEUR 22.31", act)
 	}
 }
 
@@ -262,7 +255,7 @@ func TestBuild_ZeroAmountAndWithdrawal(t *testing.T) {
 	}
 }
 
-func TestBuild_DaysAndBalance(t *testing.T) {
+func TestBuild_Days(t *testing.T) {
 	p, ss, act := built(t, "EUR", []csvRow{
 		r(1, "2021-11-01T12:00:00Z", "ROUND", "1", "0", "", "10"),
 		r(2, "2021-11-01T10:00:00Z", "selfexclusevOn", "", "", "", "20"),
@@ -283,13 +276,12 @@ func TestBuild_DaysAndBalance(t *testing.T) {
 	want := []struct {
 		day      int32
 		sessions int32
-		bal      float64
-	}{{0, 1, 20}, {1, 1, 40}, {2, 1, 45}, {3, 1, 50}}
+	}{{0, 1}, {1, 1}, {2, 1}, {3, 1}}
 	if len(act) != len(want) {
 		t.Fatalf("activity: %+v", act)
 	}
 	for i, w := range want {
-		if act[i].Day != w.day || act[i].SessionsN != w.sessions || act[i].EndBalanceEUR != w.bal {
+		if act[i].Day != w.day || act[i].SessionsN != w.sessions {
 			t.Errorf("activity[%d] = %+v, want %+v", i, act[i], w)
 		}
 	}
@@ -361,18 +353,14 @@ func TestBuild_DayIsEndPlusOneHour(t *testing.T) {
 		r(1, "2021-11-02T22:50:00Z", "ROUND", "1", "0", "", "10"),
 		r(2, "2021-11-02T23:30:00Z", "ROUND", "1", "0", "", "20"),
 	})
-	if len(ss) != 1 || ss[0].Day != 2 || ss[0].IsNight {
+	if len(ss) != 1 || ss[0].Day != 2 {
 		t.Errorf("sessions: %+v", ss)
 	}
-	if len(act) != 1 || act[0].Day != 2 || act[0].EndBalanceEUR != 20 {
+	if len(act) != 1 || act[0].Day != 2 {
 		t.Errorf("activity: %+v", act)
 	}
 	if p.FirstDay != 1 || p.LastDay != 2 {
 		t.Errorf("player: %+v", p)
-	}
-	_, ss, _ = built(t, "EUR", rounds("2021-11-02T05:50:00Z", "2021-11-02T06:30:00Z"))
-	if len(ss) != 1 || !ss[0].IsNight {
-		t.Errorf("night must use the start hour: %+v", ss)
 	}
 }
 
@@ -442,7 +430,6 @@ func TestBuild_Errors(t *testing.T) {
 		{"order not increasing", "EUR", []csvRow{ok, r(1, "2021-11-01T11:00:00Z", "ROUND", "1", "0", "", "5")}, "", "must increase"},
 		{"bad timestamp", "EUR", []csvRow{r(1, "2024-13-01", "ROUND", "1", "0", "", "5")}, "", "RFC 3339"},
 		{"negative bet", "EUR", []csvRow{r(1, "2021-11-01T10:00:00Z", "ROUND", "-1", "0", "", "5")}, "", "must not be negative"},
-		{"empty balance", "EUR", []csvRow{r(1, "2021-11-01T10:00:00Z", "ROUND", "1", "0", "", "")}, "", "must not be empty"},
 		{"no events", "EUR", nil, "", "no events"},
 	}
 	for _, tc := range tests {

@@ -128,9 +128,33 @@ describe('PlayerCaseScreen blind', () => {
     const mock = blindApi();
     const { router } = renderApp('/players/S01?week=2024-03-25&mode=blind');
     await screen.findByText(/Operator P3/);
+    fireEvent.change(screen.getByLabelText(/Note/), { target: { value: 'draft' } });
     await act(() => router.navigate('/players/S01?week=2024-03-18&mode=blind'));
+    expect(screen.getByLabelText(/Note/)).toHaveValue('draft');
     await waitFor(() => expect(urls(mock).filter((u) => u.includes('as_of_day=77'))).toHaveLength(2));
     for (const u of urls(mock).filter((x) => x.includes('/players/'))) expect(u).toContain('mode=blind');
+  });
+
+  it('shows and saves the case at its own week, not the selected one', async () => {
+    const mock = blindApi();
+    renderApp('/players/S01?week=2024-03-11&mode=blind');
+    await screen.findByRole('heading', { name: 'Activity before 25 Mar 2024' });
+    expect(screen.getByText('Saved for 25 Mar 2024')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/No concern/));
+    fireEvent.click(screen.getByRole('button', { name: 'Save review' }));
+    const calls = () => mock.mock.calls as unknown as [RequestInfo | URL, RequestInit?][];
+    await waitFor(() => expect(calls().some((c) => c[1]?.method === 'POST')).toBe(true));
+    expect(JSON.parse(String(calls().find((c) => c[1]?.method === 'POST')?.[1]?.body)).as_of_day).toBe(84);
+  });
+
+  it('says a player is not in the review sample', async () => {
+    mockApi({
+      '/api/v1/replay': { status: 200, body: replayBody },
+      '/api/v1/players/S01': { status: 404, body: { code: 'not_found', message: 'Player not found' } },
+      '/api/v1/players/S01/timeline': { status: 404, body: { code: 'not_found', message: 'Player not found' } },
+    });
+    renderApp('/players/S01?mode=blind');
+    expect(await screen.findByText('Player S01 is not in the review sample.')).toBeInTheDocument();
   });
 
   it('saves a blind review', async () => {
@@ -186,10 +210,21 @@ describe('PlayerCaseScreen', () => {
     expect(document.querySelector('svg[role=img]')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Why this player is flagged' })).toBeInTheDocument();
     expect(screen.getByText('Deposited during losing sessions')).toBeInTheDocument();
-    expect(screen.getByText('46%')).toBeInTheDocument();
-    expect(document.querySelector('.wbar span')).toHaveStyle({ width: '46%' });
     expect(document.querySelector('.grid2 > .panel .reasons')).toBeInTheDocument();
     expect(screen.getByText('Deposits over 2,000 € in 30 days, first fired on 18 Mar 2024')).toBeInTheDocument();
+  });
+
+  it('lists the reasons in the order given, without weights', async () => {
+    const reasons = [
+      { code: 'a', text: 'First reason', weight: 1.7 },
+      { code: 'b', text: 'Second reason', weight: 0.4 },
+    ];
+    api({ reasons });
+    renderApp('/players/S01');
+    await screen.findByText('First reason');
+    const items = [...document.querySelectorAll('ol.reasons li')].map((li) => li.textContent);
+    expect(items).toEqual(['First reason', 'Second reason']);
+    expect(document.querySelector('.grid2')?.textContent).not.toContain('%');
   });
 
   it('leads with how much earlier the model was when both days are known', async () => {
@@ -225,7 +260,7 @@ describe('PlayerCaseScreen', () => {
     expect(document.querySelector('.scorebox')?.textContent).toBe("Not in this week's queue");
     expect(screen.getByText('No score for this week, so there are no reasons.')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Reasons' })).toBeInTheDocument();
-    expect(screen.queryByText('Share of the score')).toBeNull();
+    expect(screen.queryByText('Strongest first')).toBeNull();
   });
 
   it('does not call a low-band player flagged', async () => {
@@ -233,7 +268,7 @@ describe('PlayerCaseScreen', () => {
     renderApp('/players/S01');
     expect(await screen.findByRole('heading', { name: 'What the score is based on' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Why this player is flagged' })).toBeNull();
-    expect(screen.getByText('Share of the score')).toBeInTheDocument();
+    expect(screen.getByText('Strongest first')).toBeInTheDocument();
   });
 
   it.each(['high', 'elevated', 'low'])('says the model gave no reasons for an empty list, %s band', async (band) => {
@@ -241,7 +276,7 @@ describe('PlayerCaseScreen', () => {
     renderApp('/players/S01');
     expect(await screen.findByText('The model gave no reasons for this score.')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Reasons' })).toBeInTheDocument();
-    expect(screen.queryByText('Share of the score')).toBeNull();
+    expect(screen.queryByText('Strongest first')).toBeNull();
     expect(screen.getByText('Fixed rules')).toBeInTheDocument();
   });
 

@@ -57,7 +57,7 @@ function Reasons({ p }: { p: PlayerCase }) {
     <div className="panel">
       <div className="panel-h">
         <h2>{title}</h2>
-        {listed && <span className="example">Share of the score</span>}
+        {listed && <span className="example">Strongest first</span>}
       </div>
       <div className="panel-b">
         {p.reasons === undefined ? (
@@ -65,17 +65,11 @@ function Reasons({ p }: { p: PlayerCase }) {
         ) : !listed ? (
           <p className="soft">The model gave no reasons for this score.</p>
         ) : (
-          <ul className="reasons">
+          <ol className="reasons">
             {p.reasons.map((r) => (
-              <li key={r.code}>
-                <span>{r.text}</span>
-                <span className="wbar">
-                  <span style={{ width: `${r.weight * 100}%` }} />
-                </span>
-                <span className="soft">{Math.round(r.weight * 100)}%</span>
-              </li>
+              <li key={r.code}>{r.text}</li>
             ))}
-          </ul>
+          </ol>
         )}
         <div className="rules">
           <strong>Fixed rules</strong>
@@ -102,7 +96,9 @@ export function PlayerCaseScreen() {
   const blind = useSearchParams()[0].get('mode') === 'blind';
   const mode = blind ? 'blind' : undefined;
   const placeholderData = <T,>(prev: T | undefined, q: { queryKey: readonly unknown[] } | undefined) =>
-    q && q.queryKey[1] === id && q.queryKey[3] === mode && (q.queryKey[2] as number) <= day ? prev : undefined;
+    q && q.queryKey[1] === id && q.queryKey[3] === mode && (blind || (q.queryKey[2] as number) <= day)
+      ? prev
+      : undefined;
   const player = useQuery({
     queryKey: ['player', id, day, mode],
     queryFn: ({ signal }) => getPlayer(id, day, signal, mode),
@@ -130,7 +126,7 @@ export function PlayerCaseScreen() {
         <h1 id="c-title">Player {id}</h1>
         {notFound ? (
           <p className="placeholder">
-            No history for player {id} before {dateOf(day)}.
+            {blind ? `Player ${id} is not in the review sample.` : `No history for player ${id} before ${dateOf(day)}.`}
           </p>
         ) : player.isError ? (
           <p className="placeholder" role="alert">

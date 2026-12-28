@@ -24,7 +24,9 @@ func blindFixture() *fixture {
 		fxPlayer{ID: "SY", Operator: "P1", LastDay: 30, Activity: []fxActivity{{Day: 5}}},
 		fxPlayer{ID: "SZ", Operator: "P1", FirstDay: 21, LastDay: 30},
 	)
-	f.Sample = []fxSample{{"A01", "model", 0}, {"A03", "rules", 1}, {"B05", "both", 2}, {"SY", "model", 3}, {"SZ", "rules", 4}}
+	f.Sample = []fxSample{
+		{"A01", "model", 0, 14}, {"A03", "rules", 1, 21}, {"B05", "both", 2, 14}, {"SY", "model", 3, 21}, {"SZ", "rules", 4, 28},
+	}
 	return f
 }
 
@@ -85,8 +87,12 @@ func TestBlindQueue_OrderAndFields(t *testing.T) {
 		got = append(got, strings.Trim(string(it["player_id"]), `"`))
 		wantKeys(t, it, false, blindHidden...)
 	}
-	eq(t, "ids", strings.Join(got, ","), "A01,A03,B05,SY")
+	eq(t, "ids", strings.Join(got, ","), "A01,A03,B05,SY,SZ")
 	eq(t, "item keys in and outside the queue", keySet(body.Items[3]), keySet(body.Items[0]))
+	for i, want := range []string{"14", "21", "14", "21", "28"} {
+		eq(t, "as_of_day of "+got[i], string(body.Items[i]["as_of_day"]), want)
+	}
+	eq(t, "days_observed at the case's own week", string(body.Items[0]["days_observed"]), "14")
 	eq(t, "days_observed", string(body.Items[3]["days_observed"]), "21")
 	eq(t, "last_active_day", string(body.Items[3]["last_active_day"]), "5")
 }
@@ -98,13 +104,55 @@ func TestBlindPlayer_SameKeysInAndOutsideQueue(t *testing.T) {
 		out := rawKeys(t, s, "/api/v1/players/SY"+path+"?as_of_day=21&mode=blind")
 		wantKeys(t, in, false, append([]string{"scores"}, blindHidden...)...)
 		eq(t, "keys of "+path, keySet(out), keySet(in))
+		eq(t, "own week of "+path, string(in["as_of_day"]), "14")
+	}
+}
+
+func TestBlindCase_UsesItsOwnWeek(t *testing.T) {
+	f := blindFixture()
+	f.Players[0].Activity = []fxActivity{{Day: 13, DepositsN: 1}, {Day: 14, DepositsN: 9}, {Day: 20, DepositsN: 9}}
+	f.Players[0].Sessions = []fxSession{{SessionNo: 1, Day: 13, DepositsN: 1}, {SessionNo: 2, Day: 14, DepositsN: 9}}
+	s := serve(t, f)
+	for _, day := range []string{"7", "14", "21"} {
+		q := "?as_of_day=" + day + "&mode=blind"
+		p := blindGet(t, s, "/api/v1/players/A01"+q, reviewerA)
+		eq(t, "as_of_day asked "+day, p["as_of_day"], 14.0)
+		eq(t, "deposits_to_date asked "+day, p["deposits_to_date"], 1.0)
+		eq(t, "last_active_day asked "+day, p["last_active_day"], 13.0)
+		days := blindGet(t, s, "/api/v1/players/A01/timeline"+q, reviewerA)["days"].([]any)
+		if len(days) != 1 || days[0].(map[string]any)["day"] != 13.0 {
+			t.Errorf("timeline asked %s = %v, want day 13 only", day, days)
+		}
+		eq(t, "queue last_active_day asked "+day, itemsOf(t, blindGet(t, s, "/api/v1/queue"+q, reviewerA))[0]["last_active_day"], 13.0)
+	}
+}
+
+func TestBlindCase_OutsideTheSample(t *testing.T) {
+	s := serve(t, blindFixture())
+	for _, path := range []string{"", "/timeline", "/reviews"} {
+		if rec, b := send(t, s, http.MethodGet, "/api/v1/players/A02"+path+"?as_of_day=14&mode=blind", "", reviewerA); rec.Code != 404 || b["code"] != "not_found" {
+			t.Errorf("%q = %d %v", path, rec.Code, b)
+		}
+	}
+	if rec, b := post(t, s, "A02", reviewBody(14, "no_concern", "", "blind")); rec.Code != 404 || b["code"] != "not_found" {
+		t.Errorf("post = %d %v", rec.Code, b)
+	}
+}
+
+func TestBlindReview_OnlyAtItsOwnWeek(t *testing.T) {
+	s := serve(t, blindFixture())
+	if rec, b := post(t, s, "A01", reviewBody(21, "no_concern", "", "blind")); rec.Code != 422 || b["code"] != "invalid" {
+		t.Errorf("another week = %d %v", rec.Code, b)
+	}
+	if rec, b := post(t, s, "A01", reviewBody(14, "no_concern", "", "blind")); rec.Code != 201 {
+		t.Errorf("own week = %d %v", rec.Code, b)
 	}
 }
 
 func TestBlindQueue_IgnoresBand(t *testing.T) {
 	s := serve(t, blindFixture())
 	items := itemsOf(t, blindGet(t, s, "/api/v1/queue?as_of_day=21&mode=blind&band=low", reviewerA))
-	eq(t, "ids", ids(items), "A01,A03,B05,SY")
+	eq(t, "ids", ids(items), "A01,A03,B05,SY,SZ")
 }
 
 func TestBlindQueue_OperatorFilter(t *testing.T) {
@@ -121,11 +169,11 @@ func TestBlindQueue_OwnBlindReviewsOnly(t *testing.T) {
 	seedBlindReviews(t, s)
 	base := "/api/v1/queue?as_of_day=21&mode=blind"
 	eq(t, "a", statuses(itemsOf(t, blindGet(t, s, base, reviewerA))),
-		"A01:reviewed:no_concern,A03:pending:,B05:pending:,SY:pending:")
+		"A01:reviewed:no_concern,A03:pending:,B05:pending:,SY:pending:,SZ:pending:")
 	eq(t, "reviewed", ids(itemsOf(t, blindGet(t, s, base+"&review_status=reviewed", reviewerA))), "A01")
-	eq(t, "pending", ids(itemsOf(t, blindGet(t, s, base+"&review_status=pending", reviewerA))), "A03,B05,SY")
+	eq(t, "pending", ids(itemsOf(t, blindGet(t, s, base+"&review_status=pending", reviewerA))), "A03,B05,SY,SZ")
 	d7 := itemsOf(t, blindGet(t, s, "/api/v1/queue?as_of_day=7&mode=blind", reviewerA))
-	eq(t, "day 7", d7[0]["review_status"], "pending")
+	eq(t, "any selected week", d7[0]["review_status"], "reviewed")
 	for day, want := range map[string]string{"14": "reviewed", "21": "pending"} {
 		normal := byID(itemsOf(t, blindGet(t, s, "/api/v1/queue?as_of_day="+day+allBands, reviewerA)))
 		for _, id := range []string{"A01", "A03", "B05"} {
@@ -154,7 +202,7 @@ func TestBlindReviews_OwnOnly(t *testing.T) {
 			t.Errorf("%s: %d items, want %d", c.name, got, c.want)
 		}
 	}
-	eq(t, "as_of_day=7", n("/api/v1/players/A01/reviews?as_of_day=7&mode=blind", reviewerA), 0)
+	eq(t, "as_of_day=7", n("/api/v1/players/A01/reviews?as_of_day=7&mode=blind", reviewerA), 1)
 	eq(t, "as_of_day=14", n("/api/v1/players/A01/reviews?as_of_day=14&mode=blind", reviewerA), 1)
 	if rec, _ := send(t, s, http.MethodGet, "/api/v1/players/A01/reviews"+day+"&mode=x", "", reviewerA); rec.Code != 400 {
 		t.Errorf("bad mode code = %d", rec.Code)

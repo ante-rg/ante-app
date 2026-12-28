@@ -717,42 +717,17 @@ tbody tr.go:focus-visible {
 }
 
 .reasons {
-  list-style: none;
   margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
+  padding-left: var(--s5);
 }
 
 .reasons li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 120px 5ch;
-  gap: var(--s3);
-  align-items: center;
   padding: var(--s3) 0;
   border-bottom: 1px solid var(--rule);
 }
 
 .reasons li:last-child {
   border-bottom: 0;
-}
-
-.reasons li > :last-child {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.wbar {
-  height: 8px;
-  background: var(--sunken);
-  border-radius: 1px;
-  overflow: hidden;
-}
-
-.wbar span {
-  display: block;
-  height: 100%;
-  background: var(--risk-high);
 }
 
 .rules {

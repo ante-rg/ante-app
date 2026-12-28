@@ -1,6 +1,7 @@
 package fakeartifacts
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"reflect"
@@ -144,7 +145,7 @@ func checkScores(t *testing.T, ds Dataset) {
 			if i >= len(ds.Scores) {
 				t.Fatalf("scores end before %s day %d", p.ID, c)
 			}
-			checkScore(t, ds.Scores[i], p.ID, c, sumWindow(ser[p.ID].dep, c, 30))
+			checkScore(t, ds.Scores[i], p.ID, c, sumWindow(ser[p.ID], c, 30))
 			i++
 		}
 	}
@@ -161,28 +162,16 @@ func checkScore(t *testing.T, s Score, id string, day int32, dep30 float64) {
 	if day%7 != 0 || s.Score < 0 || s.Score > 1 {
 		t.Fatalf("%s day %d: not a Monday or score %v not in [0,1]", id, day, s.Score)
 	}
-	if len(s.Reasons) != 3 {
-		t.Fatalf("%s day %d: %d reasons", id, day, len(s.Reasons))
-	}
-	codes := []string{s.Reasons[0].Code, s.Reasons[1].Code, s.Reasons[2].Code}
-	slices.Sort(codes)
-	if !slices.Equal(codes, []string{"chase_sessions_30d", "deposits_30d", "night_sessions_7d"}) {
-		t.Fatalf("%s day %d: codes %v", id, day, codes)
-	}
-	var sum float64
-	for j, r := range s.Reasons {
-		sum += r.Weight
-		if j > 0 && r.Weight > s.Reasons[j-1].Weight {
-			t.Fatalf("%s day %d: reasons not sorted by weight", id, day)
+	if dep30 <= 0 {
+		if s.Reasons == nil || len(s.Reasons) != 0 {
+			t.Fatalf("%s day %d: reasons %+v, want an empty list", id, day, s.Reasons)
 		}
-		if r.Code == "deposits_30d" {
-			if want := fmt.Sprintf("Deposited %s € in the last 30 days.", thousands(int(math.Round(dep30)))); r.Text != want {
-				t.Fatalf("%s day %d: text %q, want %q", id, day, r.Text, want)
-			}
-		}
+		return
 	}
-	if math.Abs(sum-1) > 0.011 {
-		t.Fatalf("%s day %d: weights sum %v", id, day, sum)
+	want := []Reason{{Code: "deposits_30d", Weight: 1,
+		Text: fmt.Sprintf("Deposited %s € in the last 30 days.", thousands(int(math.Round(dep30))))}}
+	if !slices.Equal(s.Reasons, want) {
+		t.Fatalf("%s day %d: reasons %+v, want %+v", id, day, s.Reasons, want)
 	}
 }
 
@@ -192,7 +181,7 @@ func checkRuleFlags(t *testing.T, ds Dataset) {
 	var want []RuleFlag
 	for _, p := range ds.Players {
 		for _, c := range p.Cutoffs {
-			if sumWindow(ser[p.ID].dep, c, 30) > 2000 {
+			if sumWindow(ser[p.ID], c, 30) > 2000 {
 				want = append(want, RuleFlag{p.ID, c, testRuleID, "Deposits over 2,000 € in 30 days"})
 			}
 		}
@@ -288,71 +277,26 @@ func inTop10(ds Dataset, cutoff int32, id string) bool {
 	return slices.ContainsFunc(rows[:min(10, len(rows))], func(s Score) bool { return s.PlayerID == id })
 }
 
-type series struct {
-	dep, night, chase []float64
-}
-
-func recompute(ds Dataset) map[string]series {
-	m := map[string]series{}
+func recompute(ds Dataset) map[string][]float64 {
+	dep := map[string][]float64{}
 	for _, p := range ds.Players {
-		n := p.LastDay + 1
-		m[p.ID] = series{make([]float64, n), make([]float64, n), make([]float64, n)}
+		dep[p.ID] = make([]float64, p.LastDay+1)
 	}
 	for _, a := range ds.Activity {
-		m[a.PlayerID].dep[a.Day] = a.DepositsEUR
-		m[a.PlayerID].night[a.Day] = float64(a.NightSessionsN)
-		m[a.PlayerID].chase[a.Day] = float64(a.ChaseSessionsN)
+		dep[a.PlayerID][a.Day] = a.DepositsEUR
 	}
-	return m
+	return dep
 }
 
 func ruleScore(dep30 float64) float64 { return math.Round(dep30/(dep30+2000)*1e4) / 1e4 }
 
 func checkScoreValues(t *testing.T, ds Dataset) {
 	t.Helper()
-	ser := recompute(ds)
-	codes := [3]string{"deposits_30d", "night_sessions_7d", "chase_sessions_30d"}
-	w := [3]float64{1, 0, 0}
-	var zeroRows int
+	dep := recompute(ds)
 	for _, s := range ds.Scores {
-		x := ser[s.PlayerID]
-		dep30 := sumWindow(x.dep, s.Day, 30)
-		night, chase := sumWindow(x.night, s.Day, 7), sumWindow(x.chase, s.Day, 30)
-		if want := ruleScore(dep30); s.Score != want {
+		if want := ruleScore(sumWindow(dep[s.PlayerID], s.Day, 30)); s.Score != want {
 			t.Fatalf("%s day %d: score %v, want %v", s.PlayerID, s.Day, s.Score, want)
 		}
-		for _, r := range s.Reasons {
-			i := slices.Index(codes[:], r.Code)
-			if r.Weight != w[i] {
-				t.Fatalf("%s day %d: %s weight %v, want ~%v", s.PlayerID, s.Day, r.Code, r.Weight, w[i])
-			}
-			switch r.Code {
-			case "night_sessions_7d":
-				mustText(t, s, r, fmt.Sprintf("%d %s at night in the last 7 days.", int(night), noun(int(night), "session")))
-			case "chase_sessions_30d":
-				mustText(t, s, r, fmt.Sprintf("%d loss-chasing %s in the last 30 days.", int(chase), noun(int(chase), "session")))
-			}
-		}
-		if math.Round(dep30) == 0 && night == 0 && chase == 0 {
-			zeroRows++
-			if s.Reasons[0].Code != "deposits_30d" || s.Reasons[0].Weight != 1 || s.Reasons[1].Weight != 0 || s.Reasons[2].Weight != 0 {
-				t.Fatalf("%s day %d: all-zero reasons %+v, want 1,0,0", s.PlayerID, s.Day, s.Reasons)
-			}
-		}
-	}
-	t.Logf("all-zero rows seen: %d", zeroRows)
-	if zeroRows == 0 {
-		rs := reasons(0, 0, 0)
-		if rs[0].Code != "deposits_30d" || rs[0].Weight != 1 || rs[1].Weight != 0 || rs[2].Weight != 0 {
-			t.Fatalf("reasons(0,0,0) = %+v", rs)
-		}
-	}
-}
-
-func mustText(t *testing.T, s Score, r Reason, want string) {
-	t.Helper()
-	if r.Text != want {
-		t.Fatalf("%s day %d: text %q, want %q", s.PlayerID, s.Day, r.Text, want)
 	}
 }
 
@@ -370,9 +314,6 @@ func checkActivityValues(t *testing.T, ds Dataset) {
 		if math.Abs(a.DepositsEUR-dep[key{a.PlayerID, a.Day}]) > 1e-9 {
 			t.Fatalf("%s day %d: activity deposits %v != sessions %v", a.PlayerID, a.Day, a.DepositsEUR, dep[key{a.PlayerID, a.Day}])
 		}
-		if a.EndBalanceEUR < 0 {
-			t.Fatalf("%s day %d: negative balance %v", a.PlayerID, a.Day, a.EndBalanceEUR)
-		}
 	}
 }
 
@@ -388,10 +329,10 @@ func checkSampleContent(t *testing.T, ds Dataset) {
 		if !slices.Contains(p.Cutoffs, 119) {
 			continue
 		}
-		byScore = append(byScore, row{p.ID, ruleScore(sumWindow(ser[p.ID].dep, 119, 30))})
+		byScore = append(byScore, row{p.ID, ruleScore(sumWindow(ser[p.ID], 119, 30))})
 		var n float64
 		for _, c := range p.Cutoffs {
-			if c <= 119 && sumWindow(ser[p.ID].dep, c, 30) > 2000 {
+			if c <= 119 && sumWindow(ser[p.ID], c, 30) > 2000 {
 				n++
 			}
 		}
@@ -429,13 +370,6 @@ func checkSampleContent(t *testing.T, ds Dataset) {
 	}
 }
 
-func noun(n int, w string) string {
-	if n == 1 {
-		return w
-	}
-	return w + "s"
-}
-
 func TestGenerate_FirstAndLastDayActive(t *testing.T) {
 	ds := Generate(1)
 	have := map[string]map[int32]bool{}
@@ -465,20 +399,16 @@ func TestGenerate_RuleFalsePositives(t *testing.T) {
 	}
 }
 
-func TestReasons_TextForms(t *testing.T) {
-	rs := reasons(2345.4, 1, 1)
-	want := map[string]string{
-		"deposits_30d":       "Deposited 2,345 € in the last 30 days.",
-		"night_sessions_7d":  "1 session at night in the last 7 days.",
-		"chase_sessions_30d": "1 loss-chasing session in the last 30 days.",
-	}
-	for _, r := range rs {
-		if r.Text != want[r.Code] {
-			t.Errorf("%s text %q, want %q", r.Code, r.Text, want[r.Code])
+func TestReasons(t *testing.T) {
+	for dep, want := range map[float64]string{
+		2345.4: "Deposited 2,345 € in the last 30 days.", 640: "Deposited 640 € in the last 30 days.",
+	} {
+		if rs := reasons(dep); !slices.Equal(rs, []Reason{{Code: "deposits_30d", Text: want, Weight: 1}}) {
+			t.Errorf("reasons(%v) = %+v", dep, rs)
 		}
 	}
-	if !slices.ContainsFunc(reasons(640, 2, 0), func(r Reason) bool { return r.Text == "Deposited 640 € in the last 30 days." }) {
-		t.Error("640 € text missing")
+	if b, err := json.Marshal(reasons(0)); err != nil || string(b) != "[]" {
+		t.Errorf("reasons(0) = %s (%v), want []", b, err)
 	}
 }
 
@@ -496,7 +426,6 @@ func TestGenerate_MoneyHasTwoDecimals(t *testing.T) {
 	for _, a := range ds.Activity {
 		check(a.PlayerID+" activity deposits_eur", a.DepositsEUR)
 		check(a.PlayerID+" activity net_result_eur", a.NetResultEUR)
-		check(a.PlayerID+" activity end_balance_eur", a.EndBalanceEUR)
 	}
 }
 
@@ -565,8 +494,6 @@ func TestDerive_WindowExcludesTheCutoffDay(t *testing.T) {
 	act := []Activity{
 		{PlayerID: "A", Day: 4, DepositsEUR: 100},
 		{PlayerID: "A", Day: 5, DepositsEUR: 1000},
-		{PlayerID: "A", Day: 27, NightSessionsN: 1},
-		{PlayerID: "A", Day: 28, NightSessionsN: 1},
 		{PlayerID: "A", Day: 34, DepositsEUR: 1000},
 		{PlayerID: "A", Day: 35, DepositsEUR: 500},
 	}
@@ -574,7 +501,6 @@ func TestDerive_WindowExcludesTheCutoffDay(t *testing.T) {
 	if len(ds.Scores) != 1 || ds.Scores[0].Score != 0.5 || len(ds.RuleFlags) != 0 {
 		t.Fatalf("scores = %+v, flags = %+v, want one score 0.5 and no flag", ds.Scores, ds.RuleFlags)
 	}
-	mustText(t, ds.Scores[0], ds.Scores[0].Reasons[1], "1 session at night in the last 7 days.")
 }
 
 func TestDerive_SampleOnlyEligible(t *testing.T) {
@@ -587,7 +513,7 @@ func TestDerive_SampleOnlyEligible(t *testing.T) {
 		{PlayerID: "B", Day: 34, DepositsEUR: 3000},
 	}
 	ds := Derive("2024-01-01", players, nil, act, 35, 1)
-	if want := []SampleRow{{PlayerID: "B", Source: "both", Position: 1}}; !slices.Equal(ds.Sample, want) {
+	if want := []SampleRow{{PlayerID: "B", Source: "both", Position: 1, AsOfDay: 35}}; !slices.Equal(ds.Sample, want) {
 		t.Errorf("sample = %+v, want %+v", ds.Sample, want)
 	}
 }
@@ -614,20 +540,6 @@ func TestGenerate_WeeklyCoverage(t *testing.T) {
 	}
 	if len(scored) == len(ds.Players) {
 		t.Error("every player is scored at day 119, want at least one without a score")
-	}
-}
-
-func TestReasons_DepositsCarryWeight(t *testing.T) {
-	for _, c := range []struct {
-		dep          float64
-		night, chase int
-	}{{0, 0, 0}, {640, 7, 5}, {5000, 0, 3}} {
-		rs := reasons(c.dep, c.night, c.chase)
-		got := []string{rs[0].Code, rs[1].Code, rs[2].Code}
-		if !slices.Equal(got, []string{"deposits_30d", "night_sessions_7d", "chase_sessions_30d"}) ||
-			rs[0].Weight != 1 || rs[1].Weight != 0 || rs[2].Weight != 0 {
-			t.Errorf("reasons(%v,%d,%d) = %+v, want deposits 1 then night 0, chase 0", c.dep, c.night, c.chase, rs)
-		}
 	}
 }
 

@@ -39,7 +39,7 @@ paths:
       summary: Review queue as of a replay day
       description: |
         Normal mode: the week's queue, ranked inside each brand, filtered by band and operator. Ordered by rank / rank_of.
-        Blind mode: the fixed review sample in position order; score, band, rank, source and reasons are omitted.
+        Blind mode: the fixed review sample in position order, each case as of its own week, whatever as_of_day is asked for; score, band, rank, source and reasons are omitted.
       operationId: getQueue
       parameters:
         - $ref: "#/components/parameters/AsOfDay"
@@ -53,7 +53,7 @@ paths:
           schema: { type: string, example: "high,elevated", default: "high" }
         - name: review_status
           in: query
-          description: "Reviewed means a review saved for this week. In blind mode: a blind review by the caller for this or an earlier week."
+          description: "Reviewed means a review saved for this week. In blind mode: a blind review by the caller for the case's own week."
           schema: { type: string, enum: [all, pending, reviewed], default: all }
       responses:
         "200":
@@ -155,7 +155,7 @@ paths:
     post:
       tags: [reviews]
       summary: Save a review
-      description: Append-only. The reviewer is taken from the authenticated user, not from the body.
+      description: Append-only. The reviewer is taken from the authenticated user, not from the body. In blind mode the player must be in the review sample and as_of_day must be the case's own week.
       operationId: createReview
       parameters:
         - $ref: "#/components/parameters/PlayerId"
@@ -286,6 +286,7 @@ components:
     Mode:
       name: mode
       in: query
+      description: "Blind mode answers as of the case's own week in the review sample, ignoring as_of_day; a player outside the sample is not found."
       schema: { type: string, enum: [normal, blind], default: normal }
     PlayerId:
       name: player_id
@@ -335,7 +336,7 @@ components:
       properties:
         code: { type: string, example: chase_sessions_30d }
         text: { type: string, example: "Deposited 3 or more times in one losing session on 9 of the last 30 days" }
-        weight: { type: number, description: "Share of the score explained, 0-1", example: 0.46 }
+        weight: { type: number, description: "In the model's own units, such as log-odds. Use it for the order only, never as a percentage", example: 0.46 }
 
     Meta:
       type: object
@@ -360,6 +361,7 @@ components:
       type: object
       required: [player_id, operator_code, days_observed, review_status]
       properties:
+        as_of_day: { type: integer, description: "Blind mode only: the week the case is judged in" }
         player_id: { type: string }
         operator_code: { $ref: "#/components/schemas/OperatorCode" }
         last_active_day: { type: [integer, "null"], description: "Last day with activity before as_of_day" }
@@ -375,8 +377,8 @@ components:
           maxItems: 12
           items: { type: [number, "null"] }
         main_reason: { type: string, description: "Text of the top reason. Omitted in blind mode." }
-        flagged_by_rules: { type: boolean, description: "Omitted in blind mode" }
-        review_status: { type: string, enum: [pending, reviewed], description: "Reviewed means a review saved for this week. In blind mode: a blind review by the caller for this or an earlier week." }
+        flagged_by_rules: { type: boolean, description: "A fixed rule fired in this week. Omitted in blind mode" }
+        review_status: { type: string, enum: [pending, reviewed], description: "Reviewed means a review saved for this week. In blind mode: a blind review by the caller for the case's own week." }
         last_outcome: { oneOf: [{ $ref: "#/components/schemas/Outcome" }, { type: "null" }] }
 
     Queue:
@@ -445,8 +447,6 @@ components:
         play_minutes: { type: number, format: double }
         net_result_eur: { type: number, format: double }
         chase_sessions_n: { type: integer }
-        night_sessions_n: { type: integer }
-        end_balance_eur: { type: [number, "null"], format: double }
 
     TimelineScore:
       type: object
@@ -476,7 +476,7 @@ components:
 
     Session:
       type: object
-      required: [session_no, day, duration_s, deposits_n, deposits_eur, net_result_eur, is_night, is_chase]
+      required: [session_no, day, duration_s, deposits_n, deposits_eur, net_result_eur, is_chase]
       properties:
         session_no: { type: integer }
         day: { type: integer }
@@ -484,7 +484,6 @@ components:
         deposits_n: { type: integer }
         deposits_eur: { type: number, format: double }
         net_result_eur: { type: number, format: double }
-        is_night: { type: boolean }
         is_chase: { type: boolean, description: "Session of 2 h or more, 3 or more deposits, net loss" }
 
     SessionPage:

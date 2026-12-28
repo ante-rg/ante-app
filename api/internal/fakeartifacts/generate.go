@@ -24,8 +24,6 @@ const (
 	escalateFrom  = 0.6
 	activeProb    = 0.35
 	activeProbEsc = 0.6
-	nightProb     = 0.15
-	nightProbEsc  = 0.4
 	negProbEsc    = 0.8
 	growthMax     = 2.0
 
@@ -51,13 +49,13 @@ type Session struct {
 	PlayerID                      string
 	No, Day, DurationS, DepositsN int32
 	DepositsEUR, NetResultEUR     float64
-	IsNight, IsChase              bool
+	IsChase                       bool
 }
 
 type Activity struct {
-	PlayerID                                                  string
-	Day, DepositsN, SessionsN, ChaseSessionsN, NightSessionsN int32
-	DepositsEUR, PlayMinutes, NetResultEUR, EndBalanceEUR     float64
+	PlayerID                                  string
+	Day, DepositsN, SessionsN, ChaseSessionsN int32
+	DepositsEUR, PlayMinutes, NetResultEUR    float64
 }
 
 type Reason struct {
@@ -80,8 +78,8 @@ type RuleFlag struct {
 }
 
 type SampleRow struct {
-	PlayerID, Source string
-	Position         int32
+	PlayerID, Source  string
+	Position, AsOfDay int32
 }
 
 type Dataset struct {
@@ -134,13 +132,12 @@ func Derive(dayZero string, players []Player, sessions []Session, act []Activity
 	}
 	for _, p := range players {
 		for _, c := range p.Cutoffs {
-			dep30, _, chase := window(byPlayer[p.ID], c, 30)
-			_, night, _ := window(byPlayer[p.ID], c, 7)
+			dep30 := deposits30(byPlayer[p.ID], c)
 			ds.Scores = append(ds.Scores, Score{
 				PlayerID: p.ID,
 				Day:      c,
 				Score:    math.Round(dep30/(dep30+ruleThreshold)*1e4) / 1e4,
-				Reasons:  reasons(dep30, night, chase),
+				Reasons:  reasons(dep30),
 			})
 			if dep30 > ruleThreshold {
 				ds.RuleFlags = append(ds.RuleFlags, RuleFlag{PlayerID: p.ID, Day: c, RuleID: ruleID, RuleText: ruleText})
@@ -202,7 +199,6 @@ func genHistory(rng, rng2 *rand.Rand, p *Player, burstDay int32) ([]Session, []A
 	var sess []Session
 	var act []Activity
 	start := int32(escalateFrom * float64(p.LastDay))
-	balance := 0.0
 	for d := int32(0); d <= p.LastDay; d++ {
 		late := p.Escalating && d >= start
 		prob := activeProb
@@ -235,8 +231,6 @@ func genHistory(rng, rng2 *rand.Rand, p *Player, burstDay int32) ([]Session, []A
 			sess = append(sess, s)
 			addToActivity(&a, s)
 		}
-		balance = max(0, balance+a.DepositsEUR+a.NetResultEUR)
-		a.EndBalanceEUR = round2(balance)
 		act = append(act, a)
 	}
 	p.SessionCount = int32(len(sess))
@@ -248,16 +242,13 @@ func genHistory(rng, rng2 *rand.Rand, p *Player, burstDay int32) ([]Session, []A
 
 func genSession(rng *rand.Rand, p *Player, day int32, late bool, ramp, growth float64) Session {
 	s := Session{PlayerID: p.ID, Day: day}
-	night := nightProb
 	if late {
-		night = nightProbEsc
 		s.DurationS = int32(30+rng.IntN(211)) * 60
 		s.DepositsN = int32(1 + rng.IntN(1+int(4*ramp*ramp)))
 	} else {
 		s.DurationS = int32(5+rng.IntN(86)) * 60
 		s.DepositsN = int32(rng.IntN(3))
 	}
-	s.IsNight = rng.Float64() < night
 	for i := int32(0); i < s.DepositsN; i++ {
 		s.DepositsEUR += round2(float64(10+rng.IntN(51)) * growth)
 	}
@@ -280,33 +271,27 @@ func addToActivity(a *Activity, s Session) {
 	a.DepositsEUR = round2(a.DepositsEUR + s.DepositsEUR)
 	a.NetResultEUR = round2(a.NetResultEUR + s.NetResultEUR)
 	a.PlayMinutes += float64(s.DurationS) / 60
-	if s.IsNight {
-		a.NightSessionsN++
-	}
 	if s.IsChase {
 		a.ChaseSessionsN++
 	}
 }
 
-func window(act []Activity, cutoff, days int32) (deposits float64, night, chase int) {
+func deposits30(act []Activity, cutoff int32) float64 {
+	sum := 0.0
 	for _, a := range act {
-		if a.Day >= cutoff-days && a.Day < cutoff {
-			deposits += a.DepositsEUR
-			night += int(a.NightSessionsN)
-			chase += int(a.ChaseSessionsN)
+		if a.Day >= cutoff-30 && a.Day < cutoff {
+			sum += a.DepositsEUR
 		}
 	}
-	return deposits, night, chase
+	return sum
 }
 
-func reasons(dep30 float64, night, chase int) []Reason {
-	rs := []Reason{
-		{Code: "deposits_30d", Text: fmt.Sprintf("Deposited %s € in the last 30 days.", thousands(int(math.Round(dep30))))},
-		{Code: "night_sessions_7d", Text: fmt.Sprintf("%d %s at night in the last 7 days.", night, plural(night, "session"))},
-		{Code: "chase_sessions_30d", Text: fmt.Sprintf("%d loss-chasing %s in the last 30 days.", chase, plural(chase, "session"))},
+func reasons(dep30 float64) []Reason {
+	if dep30 <= 0 {
+		return []Reason{}
 	}
-	rs[0].Weight = 1
-	return rs
+	return []Reason{{Code: "deposits_30d", Weight: 1,
+		Text: fmt.Sprintf("Deposited %s € in the last 30 days.", thousands(int(math.Round(dep30))))}}
 }
 
 func buildSample(rng *rand.Rand, ds Dataset) []SampleRow {
@@ -330,7 +315,7 @@ func buildSample(rng *rand.Rand, ds Dataset) []SampleRow {
 	}
 	model := topN(eligible, func(p Player) float64 { return score[p.ID] }, 0)
 	rules := topN(eligible, func(p Player) float64 { return float64(flagWeeks[p.ID]) }, 1)
-	return mergeSample(rng, model, rules)
+	return mergeSample(rng, model, rules, ds.DefaultDay)
 }
 
 func topN(ps []Player, key func(Player) float64, floor float64) []string {
@@ -352,7 +337,7 @@ func topN(ps []Player, key func(Player) float64, floor float64) []string {
 	return ids
 }
 
-func mergeSample(rng *rand.Rand, model, rules []string) []SampleRow {
+func mergeSample(rng *rand.Rand, model, rules []string, asOfDay int32) []SampleRow {
 	var rows []SampleRow
 	for _, id := range model {
 		src := "model"
@@ -368,20 +353,13 @@ func mergeSample(rng *rand.Rand, model, rules []string) []SampleRow {
 	}
 	rng.Shuffle(len(rows), func(i, j int) { rows[i], rows[j] = rows[j], rows[i] })
 	for i := range rows {
-		rows[i].Position = int32(i + 1)
+		rows[i].Position, rows[i].AsOfDay = int32(i+1), asOfDay
 	}
 	slices.SortFunc(rows, func(a, b SampleRow) int { return strings.Compare(a.PlayerID, b.PlayerID) })
 	return rows
 }
 
 func round2(x float64) float64 { return math.Round(x*100) / 100 }
-
-func plural(n int, noun string) string {
-	if n == 1 {
-		return noun
-	}
-	return noun + "s"
-}
 
 func thousands(n int) string {
 	s := strconv.Itoa(n)

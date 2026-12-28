@@ -47,27 +47,24 @@ const (
 )
 
 type col struct {
-	name     string
-	kind     kind
-	nullable bool
+	name string
+	kind kind
 }
 
-func s(n string) col    { return col{name: n, kind: kStr} }
-func i(n string) col    { return col{name: n, kind: kInt} }
-func f(n string) col    { return col{name: n, kind: kFloat} }
-func b(n string) col    { return col{name: n, kind: kBool} }
-func (c col) null() col { c.nullable = true; return c }
+func s(n string) col { return col{name: n, kind: kStr} }
+func i(n string) col { return col{name: n, kind: kInt} }
+func f(n string) col { return col{name: n, kind: kFloat} }
+func b(n string) col { return col{name: n, kind: kBool} }
 
 var (
 	colsPlayers  = []col{s("player_id"), s("operator_code"), i("first_day"), i("last_day"), i("session_count"), i("deposit_count")}
 	colsScores   = []col{s("player_id"), i("day"), f("score"), s("reasons")}
 	colsActivity = []col{s("player_id"), i("day"), i("deposits_n"), f("deposits_eur"), i("sessions_n"),
-		f("play_minutes"), f("net_result_eur"), i("chase_sessions_n"), i("night_sessions_n"),
-		f("end_balance_eur").null()}
+		f("play_minutes"), f("net_result_eur"), i("chase_sessions_n")}
 	colsSessions = []col{s("player_id"), i("session_no"), i("day"), i("duration_s"), i("deposits_n"),
-		f("deposits_eur"), f("net_result_eur"), b("is_night"), b("is_chase")}
+		f("deposits_eur"), f("net_result_eur"), b("is_chase")}
 	colsFlags  = []col{s("player_id"), i("day"), s("rule_id"), s("rule_text")}
-	colsSample = []col{s("player_id"), s("source"), i("position")}
+	colsSample = []col{s("player_id"), s("source"), i("position"), i("as_of_day")}
 )
 
 var parquetFiles = []struct {

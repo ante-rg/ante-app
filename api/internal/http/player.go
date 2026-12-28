@@ -26,12 +26,26 @@ func dayPtr(d int32) *int {
 	return &v
 }
 
-func (s *Server) playerRow(ctx context.Context, m activeModel, id string, day int32) (store.GetPlayerCaseRow, error) {
+func (s *Server) sampleDay(ctx context.Context, m activeModel, id string) (int32, error) {
+	day, err := store.New(s.DB).GetSampleDay(ctx, store.GetSampleDayParams{ModelVersion: m.Version, PlayerID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, errPlayerNotFound
+	}
+	return day, err
+}
+
+func (s *Server) playerRow(ctx context.Context, m activeModel, id string, day int32, blind bool) (store.GetPlayerCaseRow, int32, error) {
+	if blind {
+		var err error
+		if day, err = s.sampleDay(ctx, m, id); err != nil {
+			return store.GetPlayerCaseRow{}, 0, err
+		}
+	}
 	row, err := store.New(s.DB).GetPlayerCase(ctx, store.GetPlayerCaseParams{ModelVersion: m.Version, Day: day, PlayerID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return row, errPlayerNotFound
+		return row, day, errPlayerNotFound
 	}
-	return row, err
+	return row, day, err
 }
 
 func (s *Server) GetPlayer(ctx context.Context, req gen.GetPlayerRequestObject) (gen.GetPlayerResponseObject, error) {
@@ -53,7 +67,7 @@ func (s *Server) GetPlayer(ctx context.Context, req gen.GetPlayerRequestObject) 
 		return gen.GetPlayer400JSONResponse{InvalidJSONResponse: gen.InvalidJSONResponse(gen.Error{Code: "bad_request", Message: err.Error()})}, nil
 	}
 	blind := req.Params.Mode != nil && *req.Params.Mode == gen.GetPlayerParamsModeBlind
-	r, err := s.playerRow(ctx, m, req.PlayerId, day)
+	r, day, err := s.playerRow(ctx, m, req.PlayerId, day, blind)
 	if errors.Is(err, errPlayerNotFound) {
 		return gen.GetPlayer404JSONResponse{NotFoundJSONResponse: gen.NotFoundJSONResponse(playerNotFound())}, nil
 	}
@@ -119,7 +133,8 @@ func (s *Server) GetPlayerTimeline(ctx context.Context, req gen.GetPlayerTimelin
 	if err != nil {
 		return gen.GetPlayerTimeline400JSONResponse{InvalidJSONResponse: gen.InvalidJSONResponse(gen.Error{Code: "bad_request", Message: err.Error()})}, nil
 	}
-	r, err := s.playerRow(ctx, m, req.PlayerId, day)
+	blind := req.Params.Mode != nil && *req.Params.Mode == gen.GetPlayerTimelineParamsModeBlind
+	r, day, err := s.playerRow(ctx, m, req.PlayerId, day, blind)
 	if errors.Is(err, errPlayerNotFound) {
 		return gen.GetPlayerTimeline404JSONResponse{NotFoundJSONResponse: gen.NotFoundJSONResponse(playerNotFound())}, nil
 	}
@@ -134,7 +149,7 @@ func (s *Server) GetPlayerTimeline(ctx context.Context, req gen.GetPlayerTimelin
 	}
 	days := make([]gen.TimelineDay, len(rows))
 	for i, a := range rows {
-		d := gen.TimelineDay{
+		days[i] = gen.TimelineDay{
 			Day:            int(a.Day),
 			DepositsN:      new(int(a.DepositsN)),
 			DepositsEur:    new(a.DepositsEur),
@@ -142,15 +157,10 @@ func (s *Server) GetPlayerTimeline(ctx context.Context, req gen.GetPlayerTimelin
 			PlayMinutes:    new(a.PlayMinutes),
 			NetResultEur:   new(a.NetResultEur),
 			ChaseSessionsN: new(int(a.ChaseSessionsN)),
-			NightSessionsN: new(int(a.NightSessionsN)),
 		}
-		if a.EndBalanceEur.Valid {
-			d.EndBalanceEur = &a.EndBalanceEur.Float64
-		}
-		days[i] = d
 	}
 	out := gen.Timeline{PlayerId: r.PlayerID, AsOfDay: int(day), Days: days, Meta: m.meta()}
-	if req.Params.Mode != nil && *req.Params.Mode == gen.GetPlayerTimelineParamsModeBlind {
+	if blind {
 		return gen.GetPlayerTimeline200JSONResponse(out), nil
 	}
 	out.FirstHighDay, out.FirstRuleFlagDay = dayPtr(r.FirstHighDay), dayPtr(r.FirstRuleFlagDay)

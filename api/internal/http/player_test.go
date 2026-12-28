@@ -20,11 +20,10 @@ func playerFixture() *fixture {
 		s1.Reasons[w] = fmt.Sprintf(`[{"code":"c","text":"R%d","weight":0.6}]`, w)
 	}
 	s1.Reasons[28] = `[{"code":"x","text":"AFTER-CUTOFF","weight":0.9}]`
-	bal := 250.0
 	s1.Activity = []fxActivity{
-		{Day: 5, DepositsN: 1, DepositsEUR: 100, SessionsN: 1, PlayMinutes: 30.5, NetResultEUR: -50, EndBalanceEUR: &bal},
+		{Day: 5, DepositsN: 1, DepositsEUR: 100, SessionsN: 1, PlayMinutes: 30.5, NetResultEUR: -50},
 		{Day: 14, DepositsN: 2, DepositsEUR: 200, SessionsN: 1, PlayMinutes: 45, NetResultEUR: -120},
-		{Day: 20, DepositsN: 3, DepositsEUR: 300, SessionsN: 2, PlayMinutes: 90.25, NetResultEUR: -300, ChaseSessionsN: 1, NightSessionsN: 1},
+		{Day: 20, DepositsN: 3, DepositsEUR: 300, SessionsN: 2, PlayMinutes: 90.25, NetResultEUR: -300, ChaseSessionsN: 1},
 		{Day: 21, DepositsN: 9, DepositsEUR: 9999, SessionsN: 1, PlayMinutes: 1, NetResultEUR: -1},
 	}
 	s1.Sessions = []fxSession{
@@ -36,7 +35,7 @@ func playerFixture() *fixture {
 	s1.Flags = []int32{14}
 	s1.OtherFlags = []fxFlag{{Day: 28, RuleID: "R_OTHER", Text: "OTHER-RULE-TEXT"}}
 	ps[1].Flags = []int32{21}
-	return &fixture{Players: append(ps,
+	return &fixture{Sample: []fxSample{{"S01", "model", 1, 21}, {"S02", "rules", 2, 21}}, Players: append(ps,
 		fxPlayer{ID: "S98", Operator: "P3", LastDay: 30, Scores: map[int32]float64{7: 0.2, 21: 0.4}},
 		fxPlayer{
 			ID: "S99", Operator: "P2", LastDay: 20, Scores: map[int32]float64{7: 0.3, 14: 0.3},
@@ -185,8 +184,6 @@ func TestPlayer(t *testing.T) {
 			near(t, "score", x["score"], w.score)
 			eq(t, "band", x["band"], w.band)
 		}
-		eq(t, "end_balance_eur", days[0].(map[string]any)["end_balance_eur"], 250.0)
-		eq(t, "no end_balance_eur", days[1].(map[string]any)["end_balance_eur"], nil)
 		eq(t, "chase", days[2].(map[string]any)["chase_sessions_n"], 1.0)
 		eq(t, "first_high_day", b["first_high_day"], 14.0)
 		eq(t, "first_rule_flag_day", b["first_rule_flag_day"], 14.0)

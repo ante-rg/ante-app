@@ -26,8 +26,6 @@ type DailyActivity struct {
 	PlayMinutes    float64
 	NetResultEur   float64
 	ChaseSessionsN int32
-	NightSessionsN int32
-	EndBalanceEur  pgtype.Float8
 }
 
 type Event struct {
@@ -86,6 +84,7 @@ type ReviewSample struct {
 	PlayerID     string
 	Source       string
 	Position     int32
+	AsOfDay      int32
 }
 
 type RuleFlag struct {
@@ -103,7 +102,6 @@ type Session struct {
 	DepositsN    int32
 	DepositsEur  float64
 	NetResultEur float64
-	IsNight      bool
 	IsChase      bool
 }
 

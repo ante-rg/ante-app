@@ -70,7 +70,8 @@ func byID(items []map[string]any) map[string]map[string]any {
 
 func TestQueue_PerBrandRank(t *testing.T) {
 	f := queueFixture()
-	f.Players[0].Reasons[14] = `[{"code":"a","text":"minor","weight":0.2},{"code":"b","text":"TOP","weight":0.7}]`
+	f.Players[0].Reasons[14] = `[{"code":"b","text":"TOP","weight":0.7},{"code":"a","text":"minor","weight":0.2}]`
+	f.Players[0].Flags = []int32{7}
 	f.Players[1].FirstDay = 3
 	f.Players[1].Activity = []fxActivity{{Day: 5}}
 	f.Players[1].Flags = []int32{14}
@@ -93,7 +94,7 @@ func TestQueue_PerBrandRank(t *testing.T) {
 	eq(t, "last_active_day without activity", items[0]["last_active_day"], nil)
 	eq(t, "days_observed from first_day", items[1]["days_observed"], 11.0)
 	eq(t, "last_active_day", items[1]["last_active_day"], 5.0)
-	eq(t, "A01 flagged", items[0]["flagged_by_rules"], false)
+	eq(t, "A01 flagged in an earlier week only", items[0]["flagged_by_rules"], false)
 	eq(t, "A02 flagged", items[1]["flagged_by_rules"], true)
 	counts := body["counts"].(map[string]any)
 	for k, v := range map[string]float64{"high": 3, "elevated": 5, "low": 32, "pending_review": 8, "new_high_since_previous_week": 0} {

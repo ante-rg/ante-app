@@ -589,12 +589,14 @@ type QueueMode string
 
 // QueueItem defines model for QueueItem.
 type QueueItem struct {
-	Band *Band `json:"band,omitempty"`
+	// AsOfDay Blind mode only: the week the case is judged in
+	AsOfDay *int  `json:"as_of_day,omitempty"`
+	Band    *Band `json:"band,omitempty"`
 
 	// DaysObserved as_of_day minus the player's first day
 	DaysObserved int `json:"days_observed"`
 
-	// FlaggedByRules Omitted in blind mode
+	// FlaggedByRules A fixed rule fired in this week. Omitted in blind mode
 	FlaggedByRules *bool `json:"flagged_by_rules,omitempty"`
 
 	// LastActiveDay Last day with activity before as_of_day
@@ -612,7 +614,7 @@ type QueueItem struct {
 	// RankOf Players in the brand's queue that week. Omitted in blind mode
 	RankOf *int `json:"rank_of,omitempty"`
 
-	// ReviewStatus Reviewed means a review saved for this week. In blind mode: a blind review by the caller for this or an earlier week.
+	// ReviewStatus Reviewed means a review saved for this week. In blind mode: a blind review by the caller for the case's own week.
 	ReviewStatus QueueItemReviewStatus `json:"review_status"`
 
 	// Score Omitted in blind mode
@@ -622,7 +624,7 @@ type QueueItem struct {
 	ScoreTrend *[]*float32 `json:"score_trend,omitempty"`
 }
 
-// QueueItemReviewStatus Reviewed means a review saved for this week. In blind mode: a blind review by the caller for this or an earlier week.
+// QueueItemReviewStatus Reviewed means a review saved for this week. In blind mode: a blind review by the caller for the case's own week.
 type QueueItemReviewStatus string
 
 // Reason defines model for Reason.
@@ -630,7 +632,7 @@ type Reason struct {
 	Code string `json:"code"`
 	Text string `json:"text"`
 
-	// Weight Share of the score explained, 0-1
+	// Weight In the model's own units, such as log-odds. Use it for the order only, never as a percentage
 	Weight float32 `json:"weight"`
 }
 
@@ -678,7 +680,6 @@ type Session struct {
 
 	// IsChase Session of 2 h or more, 3 or more deposits, net loss
 	IsChase      bool    `json:"is_chase"`
-	IsNight      bool    `json:"is_night"`
 	NetResultEur float64 `json:"net_result_eur"`
 	SessionNo    int     `json:"session_no"`
 }
@@ -714,9 +715,7 @@ type TimelineDay struct {
 	Day            int      `json:"day"`
 	DepositsEur    *float64 `json:"deposits_eur,omitempty"`
 	DepositsN      *int     `json:"deposits_n,omitempty"`
-	EndBalanceEur  *float64 `json:"end_balance_eur,omitempty"`
 	NetResultEur   *float64 `json:"net_result_eur,omitempty"`
-	NightSessionsN *int     `json:"night_sessions_n,omitempty"`
 	PlayMinutes    *float64 `json:"play_minutes,omitempty"`
 	SessionsN      *int     `json:"sessions_n,omitempty"`
 }
@@ -755,8 +754,10 @@ type ListOperatorsParams struct {
 // GetPlayerParams defines parameters for GetPlayer.
 type GetPlayerParams struct {
 	// AsOfDay A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day.
-	AsOfDay *AsOfDay             `form:"as_of_day,omitempty" json:"as_of_day,omitempty"`
-	Mode    *GetPlayerParamsMode `form:"mode,omitempty" json:"mode,omitempty"`
+	AsOfDay *AsOfDay `form:"as_of_day,omitempty" json:"as_of_day,omitempty"`
+
+	// Mode Blind mode answers as of the case's own week in the review sample, ignoring as_of_day; a player outside the sample is not found.
+	Mode *GetPlayerParamsMode `form:"mode,omitempty" json:"mode,omitempty"`
 }
 
 // GetPlayerParamsMode defines parameters for GetPlayer.
@@ -765,8 +766,10 @@ type GetPlayerParamsMode string
 // ListPlayerReviewsParams defines parameters for ListPlayerReviews.
 type ListPlayerReviewsParams struct {
 	// AsOfDay A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day.
-	AsOfDay *AsOfDay                     `form:"as_of_day,omitempty" json:"as_of_day,omitempty"`
-	Mode    *ListPlayerReviewsParamsMode `form:"mode,omitempty" json:"mode,omitempty"`
+	AsOfDay *AsOfDay `form:"as_of_day,omitempty" json:"as_of_day,omitempty"`
+
+	// Mode Blind mode answers as of the case's own week in the review sample, ignoring as_of_day; a player outside the sample is not found.
+	Mode *ListPlayerReviewsParamsMode `form:"mode,omitempty" json:"mode,omitempty"`
 }
 
 // ListPlayerReviewsParamsMode defines parameters for ListPlayerReviews.
@@ -785,8 +788,10 @@ type ListPlayerSessionsParams struct {
 // GetPlayerTimelineParams defines parameters for GetPlayerTimeline.
 type GetPlayerTimelineParams struct {
 	// AsOfDay A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day.
-	AsOfDay *AsOfDay                     `form:"as_of_day,omitempty" json:"as_of_day,omitempty"`
-	Mode    *GetPlayerTimelineParamsMode `form:"mode,omitempty" json:"mode,omitempty"`
+	AsOfDay *AsOfDay `form:"as_of_day,omitempty" json:"as_of_day,omitempty"`
+
+	// Mode Blind mode answers as of the case's own week in the review sample, ignoring as_of_day; a player outside the sample is not found.
+	Mode *GetPlayerTimelineParamsMode `form:"mode,omitempty" json:"mode,omitempty"`
 }
 
 // GetPlayerTimelineParamsMode defines parameters for GetPlayerTimeline.
@@ -795,14 +800,16 @@ type GetPlayerTimelineParamsMode string
 // GetQueueParams defines parameters for GetQueue.
 type GetQueueParams struct {
 	// AsOfDay A cutoff: whole UTC days since replay.day_zero, divisible by 7. Only data from before this day is returned. Defaults to replay.default_day.
-	AsOfDay  *AsOfDay            `form:"as_of_day,omitempty" json:"as_of_day,omitempty"`
+	AsOfDay *AsOfDay `form:"as_of_day,omitempty" json:"as_of_day,omitempty"`
+
+	// Mode Blind mode answers as of the case's own week in the review sample, ignoring as_of_day; a player outside the sample is not found.
 	Mode     *GetQueueParamsMode `form:"mode,omitempty" json:"mode,omitempty"`
 	Operator *OperatorCode       `form:"operator,omitempty" json:"operator,omitempty"`
 
 	// Band Comma-separated. Ignored in blind mode.
 	Band *string `form:"band,omitempty" json:"band,omitempty"`
 
-	// ReviewStatus Reviewed means a review saved for this week. In blind mode: a blind review by the caller for this or an earlier week.
+	// ReviewStatus Reviewed means a review saved for this week. In blind mode: a blind review by the caller for the case's own week.
 	ReviewStatus *GetQueueParamsReviewStatus `form:"review_status,omitempty" json:"review_status,omitempty"`
 }
 
