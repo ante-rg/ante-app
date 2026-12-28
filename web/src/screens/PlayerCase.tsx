@@ -5,7 +5,7 @@ import { ApiError, getPlayer, getTimeline, type PlayerCase } from '../api/client
 import { BandChip } from '../components/BandChip';
 import { ReviewPanel } from '../components/ReviewPanel';
 import { Timeline, TimelineLegend } from '../components/Timeline';
-import { formatCount, formatEur } from '../format';
+import { formatCount, formatEur, formatScore } from '../format';
 import { useReplayDay } from '../replay/ReplayDay';
 import { type LeadPart, leadParts } from './lead';
 
@@ -166,7 +166,7 @@ export function PlayerCaseScreen() {
             ) : (
               <>
                 <BandChip band={p.band} />
-                {p.score != null && <span className="score">{p.score.toFixed(2)}</span>}
+                {p.score != null && <span className="score">{formatScore(p.score)}</span>}
                 {p.rank != null && (
                   <span className="soft">
                     Rank {formatCount(p.rank)} of {formatCount(p.rank_of ?? 0)}

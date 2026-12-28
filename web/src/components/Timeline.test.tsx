@@ -185,6 +185,24 @@ describe('Timeline', () => {
     expect(c.querySelectorAll('.score-dot')).toHaveLength(1);
   });
 
+  it.each([
+    [0.04, ['0', '0.02', '0.04']],
+    [0.375, ['0', '0.2', '0.4']],
+    [0.9, ['0', '0.5', '1']],
+    [0, ['0', '0.005', '0.01']],
+  ])('fits the score axis to a highest score of %f', (score, want) => {
+    const c = setup({
+      scores: [
+        { day: 63, score, band: 'low' },
+        { day: 77, score: 0, band: 'low' },
+      ],
+    });
+    const texts = [...c.querySelectorAll('svg.timeline text')].map((t) => t.textContent);
+    const at = texts.indexOf('Score');
+    expect(texts.slice(at + 1, at + 4)).toEqual(want);
+    expect(num(c.querySelector('.score-dot'), 'cy')).toBeGreaterThanOrEqual(34);
+  });
+
   it('shows the legend', () => {
     const t = render(<TimelineLegend />).container.querySelector('.tl-legend')?.textContent ?? '';
     expect(t).not.toBe('');

@@ -95,7 +95,7 @@ describe('QueueScreen', () => {
     expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual(['Open case S01', 'Open case S02', 'Open case S20']);
     expect(r1.querySelectorAll('td')[0]).toHaveTextContent(/^3 of 412$/);
     expect(r1).toHaveTextContent('High');
-    expect(r1).toHaveTextContent('0.91');
+    expect(r1).toHaveTextContent('0.910');
     expect(r1).toHaveTextContent('R1');
     expect(r1).toHaveTextContent('Also flagged');
     expect(r1.querySelectorAll('td')[8]).toHaveTextContent(/^24 Mar 2024$/);
@@ -113,7 +113,7 @@ describe('QueueScreen', () => {
     renderApp('/');
     expect(
       await screen.findByText(
-        '187 players from 5 operators in the queue for 25 Mar 2024. Each operator has its own queue. The score is a relative priority for human review, not a diagnosis.',
+        '187 players in the queue for 25 Mar 2024. Each operator has its own queue. The score is a relative priority for human review, not a diagnosis.',
       ),
     ).toBeInTheDocument();
     expect(
@@ -242,7 +242,7 @@ describe('QueueScreen', () => {
     const { router } = renderApp('/?week=2024-03-25');
     await screen.findByRole('row', { name: 'Open case S01' });
     await act(() => router.navigate('/?week=2024-04-01'));
-    expect(screen.getByText(/187 players from 5 operators/)).toHaveTextContent('in the queue for 25 Mar 2024.');
+    expect(screen.getByText(/^187 players in the queue/)).toHaveTextContent('in the queue for 25 Mar 2024.');
     expect(screen.getByText(/entered high since/)).toHaveTextContent('3 entered high since 18 Mar 2024');
   });
 
@@ -285,7 +285,7 @@ describe('QueueScreen', () => {
     });
     renderApp('/');
     expect(await screen.findByText('1 player shown.')).toBeInTheDocument();
-    expect(screen.getByText(/1 player from 5 operators/)).toBeInTheDocument();
+    expect(screen.getByText(/^1 player in the queue/)).toBeInTheDocument();
     expect(
       screen.getByRole('heading', { name: 'All 1 player in the queue by band, all operators' }),
     ).toBeInTheDocument();

@@ -52,6 +52,10 @@ export function formatCount(n: number): string {
   return whole.format(n);
 }
 
+export function formatScore(score: number): string {
+  return score.toFixed(3);
+}
+
 export function formatEur(n: number): string {
   return `${whole.format(Math.round(n))} €`;
 }

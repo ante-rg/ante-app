@@ -1,13 +1,16 @@
 const W = 96;
 const H = 24;
+const PAD = 0.02;
 
 type Point = [number, number];
 
 export function Sparkline({ values }: { values: (number | null)[] }) {
   const present = values.filter((v): v is number => v !== null);
   if (present.length === 0) return null;
-  const lo = Math.min(...present) - 0.02;
-  const hi = Math.max(...present) + 0.02;
+  const max = Math.max(...present);
+  const pad = max * PAD || 1;
+  const lo = Math.min(...present) - pad;
+  const hi = max + pad;
   const last = values.length - 1 || 1;
   const segments: Point[][] = [[]];
   for (const [i, v] of values.entries()) {
