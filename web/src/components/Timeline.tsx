@@ -25,11 +25,12 @@ const D_BOT = 312;
 const HEIGHT = D_BOT + 28;
 const MIN_DAYS = 30;
 const MIN_DEP_MAX = 200;
+const MIN_SCORE_MAX = 0.01;
 const LABEL_DROP = 14;
 const END_ANCHOR_X = 830;
 
 function roundAxisMax(max: number): number {
-  const half = Math.max(max, MIN_DEP_MAX) / 2;
+  const half = max / 2;
   const magnitude = 10 ** Math.floor(Math.log10(half));
   const step = [1, 2, 2.5, 5].find((m) => m * magnitude >= half) ?? 10;
   return 2 * step * magnitude;
@@ -78,10 +79,11 @@ export function Timeline({ playerId, day, dayZero, firstHighDay, firstRuleDay, s
   const from = Math.min(days[0]?.day ?? day, day - MIN_DAYS);
   const x = scaleLinear({ domain: [from, day], range: [X0, X1] });
   const date = (d: number) => formatDay(dayZero, d);
-  const ys = scaleLinear({ domain: [0, 1], range: [S_BOT, S_TOP] });
+  const scoreMax = roundAxisMax(Math.max(MIN_SCORE_MAX, ...(scores ?? []).map((s) => s.score)));
+  const ys = scaleLinear({ domain: [0, scoreMax], range: [S_BOT, S_TOP] });
   const bars = days.filter((d) => (d.deposits_eur ?? 0) > 0);
   const maxEur = Math.max(0, ...bars.map((d) => d.deposits_eur ?? 0));
-  const depMax = roundAxisMax(maxEur);
+  const depMax = roundAxisMax(Math.max(maxEur, MIN_DEP_MAX));
   const yd = scaleLinear({ domain: [0, depMax], range: [D_BOT, D_TOP] });
   const step = x(1) - x(0);
   const barW = Math.max(1.2, step * 0.7);
@@ -117,9 +119,9 @@ export function Timeline({ playerId, day, dayZero, firstHighDay, firstRuleDay, s
           <text className="lbl" x={X0 - 8} y={20} textAnchor="end">
             Score
           </text>
-          {[0, 0.5, 1].map((t) => (
+          {[0, scoreMax / 2, scoreMax].map((t) => (
             <text key={t} x={X0 - 8} y={ys(t) + 4} textAnchor="end">
-              {t === 0 ? '0' : t.toFixed(1)}
+              {Number(t.toPrecision(3))}
             </text>
           ))}
           <line className="axis" x1={X0} y1={S_BOT} x2={X1} y2={S_BOT} />

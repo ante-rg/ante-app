@@ -202,7 +202,7 @@ describe('PlayerCaseScreen', () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Player S01' })).toBeInTheDocument();
-    expect(screen.getByText('0.91')).toBeInTheDocument();
+    expect(screen.getByText('0.910')).toBeInTheDocument();
     expect(screen.getByText('Rank 3 of 412')).toBeInTheDocument();
     expect(screen.getByText('Relative priority for review')).toBeInTheDocument();
     expect(screen.getByText(/Model flagged high on/)).toHaveTextContent('Model flagged high on 18 Mar 2024');

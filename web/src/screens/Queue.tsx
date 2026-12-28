@@ -5,7 +5,7 @@ import { getQueue, type Queue, type QueueItem } from '../api/client';
 import { BandChip } from '../components/BandChip';
 import { BandSquares, playersPerSquare } from '../components/BandSquares';
 import { Sparkline } from '../components/Sparkline';
-import { formatCount, outcomeLabel } from '../format';
+import { formatCount, formatScore, outcomeLabel } from '../format';
 import { useReplayDay } from '../replay/ReplayDay';
 
 const OPERATORS = ['P1', 'P2', 'P3', 'P4', 'P5'];
@@ -111,7 +111,7 @@ function Row({ item, blind, blindCase }: { item: QueueItem; blind: boolean; blin
           <td className="pid">{item.player_id}</td>
           <td>{item.operator_code}</td>
           <td>{item.band && <BandChip band={item.band} />}</td>
-          <td className="r">{item.score == null ? '' : item.score.toFixed(2)}</td>
+          <td className="r">{item.score == null ? '' : formatScore(item.score)}</td>
           <td>{item.score_trend && <Sparkline values={item.score_trend} />}</td>
           <td className="reason">{item.main_reason}</td>
           <td>{item.flagged_by_rules ? 'Also flagged' : <span className="soft">Not flagged</span>}</td>
@@ -169,8 +169,8 @@ export function QueueScreen() {
             ) : (
               <>
                 {data ? `${formatCount(playerTotal(data.counts))} ${playerNoun(playerTotal(data.counts))}` : 'Players'}{' '}
-                from 5 operators in the queue for {dateOf(shown)}. Each operator has its own queue. The score is a
-                relative priority for human review, not a diagnosis.
+                in the queue for {dateOf(shown)}. Each operator has its own queue. The score is a relative priority for
+                human review, not a diagnosis.
               </>
             )}
           </p>
